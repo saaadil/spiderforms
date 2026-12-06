@@ -1,0 +1,136 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth import hash_password, require_roles
+from app.database import get_db
+from app.models import Office, User
+from app.schemas import (
+    CreateOfficeRequest,
+    OfficeStatusUpdateRequest,
+    OfficeUserResponse,
+    OfficeWithUserResponse,
+)
+
+router = APIRouter(prefix="/api/admin/offices", tags=["admin"])
+
+
+def _to_office_with_user(
+    office: Office, office_user: User | None
+) -> OfficeWithUserResponse:
+    """Serialize an Office and its optional linked OFFICE user."""
+    return OfficeWithUserResponse(
+        id=office.id,
+        name=office.name,
+        office_type=office.office_type,
+        is_active=office.is_active,
+        created_at=office.created_at,
+        office_user=(
+            OfficeUserResponse.model_validate(office_user)
+            if office_user is not None
+            else None
+        ),
+    )
+
+
+@router.get("", response_model=list[OfficeWithUserResponse])
+def list_offices(
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """List all offices with their linked office user via a single LEFT OUTER JOIN."""
+    stmt = (
+        select(Office, User)
+        .outerjoin(User, User.office_id == Office.id)
+        .order_by(Office.id.asc())
+    )
+    rows = db.execute(stmt).all()
+    return [_to_office_with_user(office, office_user) for office, office_user in rows]
+
+
+@router.post(
+    "",
+    response_model=OfficeWithUserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_office(
+    payload: CreateOfficeRequest,
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Atomically create an office and its linked OFFICE user account."""
+    if (
+        db.scalar(select(Office).where(func.lower(Office.name) == payload.name.lower()))
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Office name already exists",
+        )
+    if db.scalar(select(User).where(User.email == payload.email)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered",
+        )
+
+    office = Office(
+        name=payload.name,
+        office_type=payload.office_type,
+        is_active=True,
+    )
+    try:
+        db.add(office)
+        db.flush()
+
+        office_user = User(
+            email=payload.email,
+            full_name=payload.full_name,
+            password_hash=hash_password(payload.password),
+            role="OFFICE",
+            office_id=office.id,
+            is_active=True,
+        )
+        db.add(office_user)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Office name or email already exists",
+        )
+
+    db.refresh(office)
+    db.refresh(office_user)
+    return _to_office_with_user(office, office_user)
+
+
+@router.patch("/{office_id}/status", response_model=OfficeWithUserResponse)
+def update_office_status(
+    office_id: int,
+    payload: OfficeStatusUpdateRequest,
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Atomically activate or deactivate an office and its linked OFFICE user."""
+    row = db.execute(
+        select(Office, User)
+        .outerjoin(User, User.office_id == Office.id)
+        .where(Office.id == office_id)
+    ).first()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Office not found",
+        )
+
+    office, office_user = row
+    office.is_active = payload.is_active
+    if office_user is not None and office_user.role == "OFFICE":
+        office_user.is_active = payload.is_active
+
+    db.commit()
+    db.refresh(office)
+    if office_user is not None:
+        db.refresh(office_user)
+    return _to_office_with_user(office, office_user)
