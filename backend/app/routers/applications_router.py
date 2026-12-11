@@ -199,6 +199,7 @@ def _validate_and_read_files(
     file_field_ids: list[str],
     files: list[UploadFile],
     fields_schema: list[dict],
+    existing_file_field_ids: set[str] | None = None,
 ) -> list[tuple[str, str, str, bytes]]:
     """Validate uploaded file pairings, requirements, sizes, and MIME types in memory."""
     if len(files) != len(file_field_ids):
@@ -222,8 +223,9 @@ def _validate_and_read_files(
             )
         seen_ids.add(fid)
 
+    satisfied_ids = seen_ids | (existing_file_field_ids or set())
     for fid, fdef in file_fields.items():
-        if bool(fdef.get("required", True)) and fid not in seen_ids:
+        if bool(fdef.get("required", True)) and fid not in satisfied_ids:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Missing required file for field '{fid}'",
@@ -237,6 +239,38 @@ def _validate_and_read_files(
         prepared.append((fid, safe_name, detected_mime, raw_bytes))
 
     return prepared
+
+
+def _add_encrypted_documents(
+    db: Session,
+    application_id: int,
+    prepared_files: list[tuple[str, str, str, bytes]],
+    written_files: list[str],
+    existing_by_field: dict[str, Document] | None = None,
+    replaced_files: list[str] | None = None,
+) -> None:
+    """Encrypt uploads and persist Document rows, replacing existing fields if provided."""
+    for fid, safe_filename, detected_mime, raw_bytes in prepared_files:
+        stored_uuid_name, encrypted_dek, file_nonce = encrypt_and_save_file(raw_bytes)
+        written_files.append(stored_uuid_name)
+        if existing_by_field is not None and fid in existing_by_field:
+            old_doc = existing_by_field[fid]
+            if replaced_files is not None:
+                replaced_files.append(old_doc.stored_uuid_name)
+            db.delete(old_doc)
+            db.flush()
+        db.add(
+            Document(
+                application_id=application_id,
+                field_id=fid,
+                original_filename=safe_filename,
+                stored_uuid_name=stored_uuid_name,
+                mime_type=detected_mime,
+                encrypted_dek=encrypted_dek,
+                file_nonce=file_nonce,
+                file_size=len(raw_bytes),
+            )
+        )
 
 
 def _cleanup_files(stored_names: list[str]) -> None:
@@ -503,23 +537,7 @@ def submit_student_form(
         db.flush()
         application_id = application.id
 
-        for fid, safe_filename, detected_mime, raw_bytes in prepared_files:
-            stored_uuid_name, encrypted_dek, file_nonce = encrypt_and_save_file(
-                raw_bytes
-            )
-            written_files.append(stored_uuid_name)
-            db.add(
-                Document(
-                    application_id=application_id,
-                    field_id=fid,
-                    original_filename=safe_filename,
-                    stored_uuid_name=stored_uuid_name,
-                    mime_type=detected_mime,
-                    encrypted_dek=encrypted_dek,
-                    file_nonce=file_nonce,
-                    file_size=len(raw_bytes),
-                )
-            )
+        _add_encrypted_documents(db, application_id, prepared_files, written_files)
 
         db.add(
             ApplicationHistory(
@@ -619,6 +637,126 @@ def get_student_application(
             detail="You do not have permission to view this application",
         )
     return _serialize_application_detail(app_obj)
+
+
+@router.post(
+    "/student/applications/{application_id}/resubmit",
+    response_model=ApplicationDetailResponse,
+    tags=["student-applications"],
+)
+def resubmit_student_application(
+    application_id: int,
+    answers_json: str = FormField(...),
+    file_field_ids: list[str] = FormField(default=[]),
+    files: list[UploadFile] = File(default=[]),
+    comment: str | None = FormField(default=None),
+    current_user: User = Depends(require_roles("STUDENT")),
+    db: Session = Depends(get_db),
+):
+    """Update answers and/or documents and resubmit a CORRECTION_REQUIRED application."""
+    cleaned_comment: str | None = None
+    if comment is not None:
+        stripped_comment = comment.strip()
+        if stripped_comment:
+            if len(stripped_comment) > 2000:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Comment must be at most 2000 characters",
+                )
+            cleaned_comment = stripped_comment
+
+    app_obj = db.scalar(
+        select(Application).where(Application.id == application_id).with_for_update()
+    )
+    if app_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
+        )
+    if app_obj.student_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to resubmit this application",
+        )
+    if app_obj.status != "CORRECTION_REQUIRED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Application does not require correction",
+        )
+    if app_obj.current_node_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Application has no assigned review stage",
+        )
+
+    form = db.get(Form, app_obj.form_id)
+    if form is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Application form not found",
+        )
+    fields_schema = form.fields_schema or []
+
+    existing_docs = list(
+        db.scalars(
+            select(Document).where(Document.application_id == app_obj.id)
+        ).all()
+    )
+    existing_by_field = {doc.field_id: doc for doc in existing_docs}
+
+    validated_answers = _validate_and_normalize_answers(answers_json, fields_schema)
+    prepared_files = _validate_and_read_files(
+        file_field_ids,
+        files,
+        fields_schema,
+        existing_file_field_ids=set(existing_by_field.keys()),
+    )
+
+    now = utcnow()
+    app_id = app_obj.id
+    written_files: list[str] = []
+    replaced_files: list[str] = []
+    try:
+        _add_encrypted_documents(
+            db,
+            app_id,
+            prepared_files,
+            written_files,
+            existing_by_field=existing_by_field,
+            replaced_files=replaced_files,
+        )
+
+        app_obj.answers = validated_answers
+        app_obj.status = "IN_PROGRESS"
+        app_obj.completed_at = None
+
+        db.add(
+            ApplicationHistory(
+                application_id=app_id,
+                actor_user_id=current_user.id,
+                stage_office_id=None,
+                action="RESUBMITTED",
+                comment=cleaned_comment,
+                timestamp=now,
+            )
+        )
+
+        db.commit()
+        db.expire(app_obj)
+    except Exception:
+        db.rollback()
+        _cleanup_files(written_files)
+        raise
+
+    _cleanup_files(replaced_files)
+
+    loaded = _load_application_detail(db, app_id)
+    if loaded is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load resubmitted application",
+        )
+    return _serialize_application_detail(loaded)
 
 
 @router.get(
