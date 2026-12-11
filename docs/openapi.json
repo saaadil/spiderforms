@@ -1176,6 +1176,64 @@
         }
       }
     },
+    "/api/office/applications/{application_id}/action": {
+      "post": {
+        "tags": [
+          "office-applications"
+        ],
+        "summary": "Act On Office Application",
+        "description": "Apply an APPROVE, REJECT, or REQUEST_CORRECTION decision on an assigned application.",
+        "operationId": "act_on_office_application_api_office_applications__application_id__action_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfficeActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health Check",
@@ -1374,6 +1432,13 @@
           },
           "action": {
             "type": "string",
+            "enum": [
+              "SUBMITTED",
+              "APPROVED",
+              "REJECTED",
+              "CORRECTION_REQUESTED",
+              "RESUBMITTED"
+            ],
             "title": "Action"
           },
           "comment": {
@@ -1981,6 +2046,36 @@
           "password"
         ],
         "title": "LoginRequest"
+      },
+      "OfficeActionRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT",
+              "REQUEST_CORRECTION"
+            ],
+            "title": "Action"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "OfficeActionRequest"
       },
       "OfficeDropdownResponse": {
         "properties": {
