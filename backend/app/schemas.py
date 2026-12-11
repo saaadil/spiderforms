@@ -110,6 +110,11 @@ class TokenResponse(BaseModel):
     user: UserResponse
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class DepartmentPublicResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -433,3 +438,16 @@ class OfficeActionRequest(BaseModel):
                 "Comment is required for REJECT and REQUEST_CORRECTION actions"
             )
         return self
+
+
+# --- Milestone 4: Admin Global Audit & Operational Stats ---
+
+
+class AdminStatsResponse(BaseModel):
+    total_offices: int
+    active_offices: int
+    total_students: int
+    total_forms: int
+    published_forms: int
+    total_applications: int
+    applications_by_status: dict[str, int]
