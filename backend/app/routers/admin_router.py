@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password, require_roles
 from app.database import get_db
-from app.models import Office, User
+from app.models import Form, Office, User, WorkflowNode
 from app.schemas import (
     CreateOfficeRequest,
     OfficeStatusUpdateRequest,
@@ -113,18 +113,31 @@ def update_office_status(
     db: Session = Depends(get_db),
 ):
     """Atomically activate or deactivate an office and its linked OFFICE user."""
-    row = db.execute(
-        select(Office, User)
-        .outerjoin(User, User.office_id == Office.id)
-        .where(Office.id == office_id)
-    ).first()
-    if row is None:
+    office = db.scalar(select(Office).where(Office.id == office_id).with_for_update())
+    if office is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Office not found",
         )
 
-    office, office_user = row
+    office_user = db.scalar(select(User).where(User.office_id == office.id))
+
+    if not payload.is_active:
+        published_ref = db.scalar(
+            select(WorkflowNode.id)
+            .join(Form, WorkflowNode.form_id == Form.id)
+            .where(
+                WorkflowNode.office_id == office.id,
+                Form.is_published.is_(True),
+            )
+            .limit(1)
+        )
+        if published_ref is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot deactivate an office referenced by a published form workflow",
+            )
+
     office.is_active = payload.is_active
     if office_user is not None and office_user.role == "OFFICE":
         office_user.is_active = payload.is_active

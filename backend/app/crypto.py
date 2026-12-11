@@ -18,6 +18,10 @@ def _get_kek() -> bytes:
     return raw_kek
 
 
+def verify_master_kek() -> None:
+    _get_kek()
+
+
 def validate_uploaded_bytes(raw_bytes: bytes) -> str:
     if len(raw_bytes) == 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file")
@@ -44,7 +48,7 @@ def encrypt_and_save_file(raw_bytes: bytes) -> tuple[str, str, str]:
     kek_nonce = os.urandom(12)
     wrapped_dek = kek_nonce + AESGCM(kek).encrypt(kek_nonce, dek, None)
 
-    upload_dir = Path(settings.UPLOAD_DIR)
+    upload_dir = settings.resolved_upload_dir
     upload_dir.mkdir(parents=True, exist_ok=True)
     stored_uuid_name = f"{uuid.uuid4().hex}.enc"
     (upload_dir / stored_uuid_name).write_bytes(ciphertext)
@@ -65,5 +69,5 @@ def decrypt_stored_file(
 
     file_nonce = base64.b64decode(file_nonce_b64)
     safe_name = Path(stored_uuid_name).name
-    ciphertext = (Path(settings.UPLOAD_DIR) / safe_name).read_bytes()
+    ciphertext = (settings.resolved_upload_dir / safe_name).read_bytes()
     return AESGCM(dek).decrypt(file_nonce, ciphertext, None)
