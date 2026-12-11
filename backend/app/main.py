@@ -7,7 +7,7 @@ from app.config import settings
 from app.crypto import verify_master_kek
 from app.database import Base, SessionLocal, engine
 from app.models import User
-from app.routers import admin_router, auth_router, forms_router
+from app.routers import admin_router, applications_router, auth_router, forms_router
 
 
 @asynccontextmanager
@@ -47,6 +47,7 @@ app.add_middleware(
 app.include_router(auth_router.router)
 app.include_router(admin_router.router)
 app.include_router(forms_router.router)
+app.include_router(applications_router.router)
 
 
 @app.get("/health")
