@@ -365,6 +365,14 @@ class StudentFormDetailResponse(StudentFormSummaryResponse):
 ApplicationStatus = Literal[
     "IN_PROGRESS", "CORRECTION_REQUIRED", "APPROVED", "REJECTED"
 ]
+OfficeActionType = Literal["APPROVE", "REJECT", "REQUEST_CORRECTION"]
+ApplicationHistoryAction = Literal[
+    "SUBMITTED",
+    "APPROVED",
+    "REJECTED",
+    "CORRECTION_REQUESTED",
+    "RESUBMITTED",
+]
 
 
 class DocumentMetadataResponse(BaseModel):
@@ -384,7 +392,7 @@ class ApplicationHistoryResponse(BaseModel):
     actor_name: str
     stage_office_id: int | None
     stage_office_name: str | None
-    action: str
+    action: ApplicationHistoryAction
     comment: str | None
     timestamp: datetime
 
@@ -409,3 +417,19 @@ class ApplicationDetailResponse(ApplicationSummaryResponse):
     answers: dict
     documents: list[DocumentMetadataResponse]
     history: list[ApplicationHistoryResponse]
+
+
+class OfficeActionRequest(BaseModel):
+    action: OfficeActionType
+    comment: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_comment_for_action(self) -> "OfficeActionRequest":
+        if self.comment is not None:
+            cleaned = self.comment.strip()
+            self.comment = cleaned if cleaned else None
+        if self.action in ("REJECT", "REQUEST_CORRECTION") and self.comment is None:
+            raise ValueError(
+                "Comment is required for REJECT and REQUEST_CORRECTION actions"
+            )
+        return self
