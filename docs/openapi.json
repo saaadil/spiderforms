@@ -940,6 +940,64 @@
         }
       }
     },
+    "/api/student/applications/{application_id}/resubmit": {
+      "post": {
+        "tags": [
+          "student-applications"
+        ],
+        "summary": "Resubmit Student Application",
+        "description": "Update answers and/or documents and resubmit a CORRECTION_REQUIRED application.",
+        "operationId": "resubmit_student_application_api_student_applications__application_id__resubmit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_resubmit_student_application_api_student_applications__application_id__resubmit_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/office/inbox": {
       "get": {
         "tags": [
@@ -1581,6 +1639,47 @@
           "completed_at"
         ],
         "title": "ApplicationSummaryResponse"
+      },
+      "Body_resubmit_student_application_api_student_applications__application_id__resubmit_post": {
+        "properties": {
+          "answers_json": {
+            "type": "string",
+            "title": "Answers Json"
+          },
+          "file_field_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "File Field Ids",
+            "default": []
+          },
+          "files": {
+            "items": {
+              "type": "string",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files",
+            "default": []
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answers_json"
+        ],
+        "title": "Body_resubmit_student_application_api_student_applications__application_id__resubmit_post"
       },
       "Body_submit_student_form_api_student_forms__form_id__submit_post": {
         "properties": {
