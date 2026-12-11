@@ -14,7 +14,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth import require_roles
@@ -246,6 +246,25 @@ def _cleanup_files(stored_names: list[str]) -> None:
             (upload_dir / Path(stored_name).name).unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _require_office_id(current_user: User) -> int:
+    """Ensure the authenticated OFFICE user is linked to an office."""
+    if current_user.office_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User is not linked to an office",
+        )
+    return current_user.office_id
+
+
+def _office_can_view_application(app_obj: Application, office_id: int) -> bool:
+    """Check whether an office is the issuer, current stage, or past stage actor."""
+    if app_obj.form.issued_by_office_id == office_id:
+        return True
+    if app_obj.current_node is not None and app_obj.current_node.office_id == office_id:
+        return True
+    return any(entry.stage_office_id == office_id for entry in app_obj.history)
 
 
 def _summary_load_options():
@@ -496,6 +515,31 @@ def submit_student_form(
     return _serialize_application_detail(loaded)
 
 
+def _fetch_application_summaries(
+    db: Session,
+    *base_filters,
+    order_by: tuple,
+    app_status: ApplicationStatus | None = None,
+    form_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[ApplicationSummaryResponse]:
+    """Query and serialize ApplicationSummaryResponse rows without N+1 queries."""
+    stmt = (
+        select(Application)
+        .options(*_summary_load_options())
+        .where(*base_filters)
+    )
+    if app_status is not None:
+        stmt = stmt.where(Application.status == app_status)
+    if form_id is not None:
+        stmt = stmt.where(Application.form_id == form_id)
+
+    stmt = stmt.order_by(*order_by).offset(offset).limit(limit)
+    apps = db.scalars(stmt).all()
+    return [_serialize_application_summary(app_obj) for app_obj in apps]
+
+
 @router.get(
     "/student/applications",
     response_model=list[ApplicationSummaryResponse],
@@ -510,23 +554,15 @@ def list_student_applications(
     db: Session = Depends(get_db),
 ):
     """List the current student's applications ordered newest-first."""
-    stmt = (
-        select(Application)
-        .options(*_summary_load_options())
-        .where(Application.student_id == current_user.id)
+    return _fetch_application_summaries(
+        db,
+        Application.student_id == current_user.id,
+        order_by=(Application.submitted_at.desc(), Application.id.desc()),
+        app_status=app_status,
+        form_id=form_id,
+        limit=limit,
+        offset=offset,
     )
-    if app_status is not None:
-        stmt = stmt.where(Application.status == app_status)
-    if form_id is not None:
-        stmt = stmt.where(Application.form_id == form_id)
-
-    stmt = (
-        stmt.order_by(Application.submitted_at.desc(), Application.id.desc())
-        .offset(offset)
-        .limit(limit)
-    )
-    apps = db.scalars(stmt).all()
-    return [_serialize_application_summary(app_obj) for app_obj in apps]
 
 
 @router.get(
@@ -547,6 +583,87 @@ def get_student_application(
             detail="Application not found",
         )
     if app_obj.student_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this application",
+        )
+    return _serialize_application_detail(app_obj)
+
+
+@router.get(
+    "/office/inbox",
+    response_model=list[ApplicationSummaryResponse],
+    tags=["office-applications"],
+)
+def list_office_inbox(
+    form_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_roles("OFFICE")),
+    db: Session = Depends(get_db),
+):
+    """List IN_PROGRESS applications currently awaiting action at the office in FIFO order."""
+    office_id = _require_office_id(current_user)
+    return _fetch_application_summaries(
+        db,
+        Application.status == "IN_PROGRESS",
+        Application.current_node.has(WorkflowNode.office_id == office_id),
+        order_by=(Application.submitted_at.asc(), Application.id.asc()),
+        form_id=form_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/office/applications",
+    response_model=list[ApplicationSummaryResponse],
+    tags=["office-applications"],
+)
+def list_office_applications(
+    app_status: ApplicationStatus | None = Query(default=None, alias="status"),
+    form_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_roles("OFFICE")),
+    db: Session = Depends(get_db),
+):
+    """List all applications visible to the office (issuer, current stage, or past stage) newest-first."""
+    office_id = _require_office_id(current_user)
+    return _fetch_application_summaries(
+        db,
+        or_(
+            Application.form.has(Form.issued_by_office_id == office_id),
+            Application.current_node.has(WorkflowNode.office_id == office_id),
+            Application.history.any(ApplicationHistory.stage_office_id == office_id),
+        ),
+        order_by=(Application.submitted_at.desc(), Application.id.desc()),
+        app_status=app_status,
+        form_id=form_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/office/applications/{application_id}",
+    response_model=ApplicationDetailResponse,
+    tags=["office-applications"],
+)
+def get_office_application(
+    application_id: int,
+    current_user: User = Depends(require_roles("OFFICE")),
+    db: Session = Depends(get_db),
+):
+    """Return full details for an application if the office is issuer, current stage, or past stage."""
+    office_id = _require_office_id(current_user)
+    app_obj = _load_application_detail(db, application_id)
+    if app_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
+        )
+    if not _office_can_view_application(app_obj, office_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to view this application",
