@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+psycopg://spiderforms:spiderforms_ci_pass@localhost:5432/spiderforms_ci
+      JWT_SECRET: ci-jwt-secret-not-for-production-use
+      MASTER_KEK: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      SEED_ADMIN_EMAIL: admin@spiderforms.local
+      SEED_ADMIN_PASSWORD: ci-admin-password-123
+      UPLOAD_DIR: ./encrypted_uploads
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: spiderforms
+          POSTGRES_PASSWORD: spiderforms_ci_pass
+          POSTGRES_DB: spiderforms_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U spiderforms -d spiderforms_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libmagic1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install --upgrade pip && pip install -e .
+
+      - name: Alembic round-trip & drift gate
+        working-directory: backend
+        run: alembic upgrade head && alembic check && alembic downgrade base && alembic upgrade head
+
+      - name: OpenAPI contract sync gate
+        working-directory: backend
+        run: |
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+          import sys
+          from app.main import app
+
+          expected = json.dumps(app.openapi(), indent=2) + "\n"
+          openapi_path = Path("../docs/openapi.json")
+          if not openapi_path.exists():
+              print("ERROR: docs/openapi.json is missing.", file=sys.stderr)
+              sys.exit(1)
+          actual = openapi_path.read_text(encoding="utf-8")
+          if actual != expected:
+              print(
+                  "ERROR: docs/openapi.json is out of sync with app.openapi(). Regenerate docs/openapi.json.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print("OpenAPI schema is in sync with docs/openapi.json.")
+          EOF
+
+      - name: Run test suite
+        working-directory: backend
+        run: pytest -v
