@@ -27,7 +27,7 @@ def validate_uploaded_bytes(raw_bytes: bytes) -> str:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file")
     if len(raw_bytes) > settings.MAX_FILE_SIZE_BYTES:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail="File exceeds 5 MB limit",
         )
     detected_mime = magic.from_buffer(raw_bytes, mime=True)
