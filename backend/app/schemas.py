@@ -358,3 +358,49 @@ class StudentFormSummaryResponse(BaseModel):
 
 class StudentFormDetailResponse(StudentFormSummaryResponse):
     fields_schema: list[FormFieldSchema]
+
+
+# --- Milestone 3: Applications & Submissions ---
+
+
+class DocumentMetadataResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    field_id: str
+    original_filename: str
+    mime_type: str
+    file_size: int
+    uploaded_at: datetime
+
+
+class ApplicationHistoryResponse(BaseModel):
+    id: int
+    actor_user_id: int
+    actor_name: str
+    stage_office_id: int | None
+    stage_office_name: str | None
+    action: str
+    comment: str | None
+    timestamp: datetime
+
+
+class ApplicationSummaryResponse(BaseModel):
+    id: int
+    form_id: int
+    form_title: str
+    student_id: int
+    student_roll_number: str | None
+    student_name: str
+    status: str
+    current_node_id: int | None
+    current_office_id: int | None
+    current_office_name: str | None
+    submitted_at: datetime
+    completed_at: datetime | None
+
+
+class ApplicationDetailResponse(ApplicationSummaryResponse):
+    answers: dict
+    documents: list[DocumentMetadataResponse]
+    history: list[ApplicationHistoryResponse]
