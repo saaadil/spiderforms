@@ -362,6 +362,10 @@ class StudentFormDetailResponse(StudentFormSummaryResponse):
 
 # --- Milestone 3: Applications & Submissions ---
 
+ApplicationStatus = Literal[
+    "IN_PROGRESS", "CORRECTION_REQUIRED", "APPROVED", "REJECTED"
+]
+
 
 class DocumentMetadataResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -392,7 +396,7 @@ class ApplicationSummaryResponse(BaseModel):
     student_id: int
     student_roll_number: str | None
     student_name: str
-    status: str
+    status: ApplicationStatus
     current_node_id: int | None
     current_office_id: int | None
     current_office_name: str | None
@@ -401,6 +405,7 @@ class ApplicationSummaryResponse(BaseModel):
 
 
 class ApplicationDetailResponse(ApplicationSummaryResponse):
+    fields_schema: list[FormFieldSchema]
     answers: dict
     documents: list[DocumentMetadataResponse]
     history: list[ApplicationHistoryResponse]
