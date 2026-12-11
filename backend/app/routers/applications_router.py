@@ -10,6 +10,7 @@ from fastapi import (
     File,
     Form as FormField,
     HTTPException,
+    Query,
     UploadFile,
     status,
 )
@@ -35,6 +36,7 @@ from app.models import (
 from app.schemas import (
     ApplicationDetailResponse,
     ApplicationHistoryResponse,
+    ApplicationStatus,
     ApplicationSummaryResponse,
     DocumentMetadataResponse,
 )
@@ -246,14 +248,21 @@ def _cleanup_files(stored_names: list[str]) -> None:
             pass
 
 
+def _summary_load_options():
+    """Return eager-load options for zero-N+1 ApplicationSummaryResponse serialization."""
+    return (
+        joinedload(Application.form),
+        joinedload(Application.student),
+        joinedload(Application.current_node).joinedload(WorkflowNode.office),
+    )
+
+
 def _load_application_detail(db: Session, application_id: int) -> Application | None:
     """Load an Application with all relations needed for zero-N+1 detail serialization."""
     stmt = (
         select(Application)
         .options(
-            joinedload(Application.form),
-            joinedload(Application.student),
-            joinedload(Application.current_node).joinedload(WorkflowNode.office),
+            *_summary_load_options(),
             selectinload(Application.documents),
             selectinload(Application.history).joinedload(ApplicationHistory.actor),
             selectinload(Application.history).joinedload(
@@ -299,6 +308,7 @@ def _serialize_application_detail(app_obj: Application) -> ApplicationDetailResp
     )
     return ApplicationDetailResponse(
         **_build_summary_kwargs(app_obj),
+        fields_schema=app_obj.form.fields_schema or [],
         answers=app_obj.answers or {},
         documents=[
             DocumentMetadataResponse.model_validate(doc) for doc in sorted_docs
@@ -484,3 +494,61 @@ def submit_student_form(
             detail="Failed to load submitted application",
         )
     return _serialize_application_detail(loaded)
+
+
+@router.get(
+    "/student/applications",
+    response_model=list[ApplicationSummaryResponse],
+    tags=["student-applications"],
+)
+def list_student_applications(
+    app_status: ApplicationStatus | None = Query(default=None, alias="status"),
+    form_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_roles("STUDENT")),
+    db: Session = Depends(get_db),
+):
+    """List the current student's applications ordered newest-first."""
+    stmt = (
+        select(Application)
+        .options(*_summary_load_options())
+        .where(Application.student_id == current_user.id)
+    )
+    if app_status is not None:
+        stmt = stmt.where(Application.status == app_status)
+    if form_id is not None:
+        stmt = stmt.where(Application.form_id == form_id)
+
+    stmt = (
+        stmt.order_by(Application.submitted_at.desc(), Application.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    apps = db.scalars(stmt).all()
+    return [_serialize_application_summary(app_obj) for app_obj in apps]
+
+
+@router.get(
+    "/student/applications/{application_id}",
+    response_model=ApplicationDetailResponse,
+    tags=["student-applications"],
+)
+def get_student_application(
+    application_id: int,
+    current_user: User = Depends(require_roles("STUDENT")),
+    db: Session = Depends(get_db),
+):
+    """Return full details, schema, documents metadata, and history for a student's application."""
+    app_obj = _load_application_detail(db, application_id)
+    if app_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
+        )
+    if app_obj.student_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this application",
+        )
+    return _serialize_application_detail(app_obj)
