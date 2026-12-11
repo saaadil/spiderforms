@@ -39,6 +39,7 @@ from app.schemas import (
     ApplicationStatus,
     ApplicationSummaryResponse,
     DocumentMetadataResponse,
+    OfficeActionRequest,
 )
 
 router = APIRouter(prefix="/api")
@@ -267,6 +268,61 @@ def _office_can_view_application(app_obj: Application, office_id: int) -> bool:
     return any(entry.stage_office_id == office_id for entry in app_obj.history)
 
 
+def _build_routing_context(answers: dict, student: User) -> dict:
+    """Copy answers and inject authoritative student metadata for DAG routing."""
+    context = dict(answers)
+    if student.academic_year is not None:
+        context["student.academic_year"] = student.academic_year
+    if student.department_id is not None:
+        context["student.department_id"] = student.department_id
+    return context
+
+
+def _resolve_next_workflow_node(
+    db: Session,
+    form_id: int,
+    current_node_id: int,
+    routing_context: dict,
+) -> WorkflowNode:
+    """Resolve and fetch the next WorkflowNode from outgoing edges of current_node_id."""
+    outgoing_edges = list(
+        db.scalars(
+            select(WorkflowEdge)
+            .where(
+                WorkflowEdge.form_id == form_id,
+                WorkflowEdge.source_node_id == current_node_id,
+            )
+            .order_by(WorkflowEdge.priority.asc(), WorkflowEdge.id.asc())
+        ).all()
+    )
+    edge_dicts = [
+        {
+            "source_node_id": edge.source_node_id,
+            "target_node_id": edge.target_node_id,
+            "priority": edge.priority,
+            "condition": edge.condition,
+        }
+        for edge in outgoing_edges
+    ]
+    try:
+        next_node_id = resolve_next_node_id(
+            current_node_id, edge_dicts, routing_context
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        )
+
+    next_node = db.get(WorkflowNode, next_node_id)
+    if next_node is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Resolved workflow node not found",
+        )
+    return next_node
+
+
 def _summary_load_options():
     """Return eager-load options for zero-N+1 ApplicationSummaryResponse serialization."""
     return (
@@ -397,18 +453,14 @@ def submit_student_form(
     validated_answers = _validate_and_normalize_answers(answers_json, fields_schema)
     prepared_files = _validate_and_read_files(file_field_ids, files, fields_schema)
 
-    nodes = list(
-        db.scalars(select(WorkflowNode).where(WorkflowNode.form_id == form.id)).all()
-    )
-    edges = list(
+    start_nodes = list(
         db.scalars(
-            select(WorkflowEdge)
-            .where(WorkflowEdge.form_id == form.id)
-            .order_by(WorkflowEdge.priority.asc(), WorkflowEdge.id.asc())
+            select(WorkflowNode).where(
+                WorkflowNode.form_id == form.id,
+                WorkflowNode.node_type == "START",
+            )
         ).all()
     )
-    nodes_by_id = {n.id: n for n in nodes}
-    start_nodes = [n for n in nodes if n.node_type == "START"]
     if len(start_nodes) != 1:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -416,46 +468,25 @@ def submit_student_form(
         )
     start_node = start_nodes[0]
 
-    edge_dicts = [
-        {
-            "source_node_id": edge.source_node_id,
-            "target_node_id": edge.target_node_id,
-            "priority": edge.priority,
-            "condition": edge.condition,
-        }
-        for edge in edges
-    ]
-
-    routing_context: dict = dict(validated_answers)
-    if current_user.academic_year is not None:
-        routing_context["student.academic_year"] = current_user.academic_year
-    if current_user.department_id is not None:
-        routing_context["student.department_id"] = current_user.department_id
-
-    try:
-        next_node_id = resolve_next_node_id(start_node.id, edge_dicts, routing_context)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
-        )
-
-    next_node = nodes_by_id.get(next_node_id)
-    if next_node is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Resolved workflow node not found",
-        )
+    routing_context = _build_routing_context(validated_answers, current_user)
+    next_node = _resolve_next_workflow_node(
+        db, form.id, start_node.id, routing_context
+    )
 
     now = utcnow()
     if next_node.node_type == "END":
         app_status = "APPROVED"
         current_node_id = None
         completed_at = now
-    else:
+    elif next_node.node_type == "OFFICE":
         app_status = "IN_PROGRESS"
         current_node_id = next_node.id
         completed_at = None
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Invalid workflow target node",
+        )
 
     written_files: list[str] = []
     try:
@@ -669,3 +700,139 @@ def get_office_application(
             detail="You do not have permission to view this application",
         )
     return _serialize_application_detail(app_obj)
+
+
+@router.post(
+    "/office/applications/{application_id}/action",
+    response_model=ApplicationDetailResponse,
+    tags=["office-applications"],
+)
+def act_on_office_application(
+    application_id: int,
+    payload: OfficeActionRequest,
+    current_user: User = Depends(require_roles("OFFICE")),
+    db: Session = Depends(get_db),
+):
+    """Apply an APPROVE, REJECT, or REQUEST_CORRECTION decision on an assigned application."""
+    office_id = _require_office_id(current_user)
+
+    app_obj = db.scalar(
+        select(Application).where(Application.id == application_id).with_for_update()
+    )
+    if app_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
+        )
+
+    current_node = (
+        db.get(WorkflowNode, app_obj.current_node_id)
+        if app_obj.current_node_id is not None
+        else None
+    )
+
+    if app_obj.status == "IN_PROGRESS":
+        if current_node is None or current_node.office_id != office_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This application is not currently assigned to your office",
+            )
+    elif app_obj.status == "CORRECTION_REQUIRED":
+        if current_node is not None and current_node.office_id == office_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Application is currently awaiting student correction",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This application is not currently assigned to your office",
+        )
+    else:
+        is_issuer = (
+            db.scalar(
+                select(Form.id).where(
+                    Form.id == app_obj.form_id,
+                    Form.issued_by_office_id == office_id,
+                )
+            )
+            is not None
+        )
+        has_history = (
+            db.scalar(
+                select(ApplicationHistory.id)
+                .where(
+                    ApplicationHistory.application_id == app_obj.id,
+                    ApplicationHistory.stage_office_id == office_id,
+                )
+                .limit(1)
+            )
+            is not None
+        )
+        if is_issuer or has_history:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Application has already been finalized",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to act on this application",
+        )
+
+    now = utcnow()
+    if payload.action == "APPROVE":
+        student = db.get(User, app_obj.student_id)
+        if student is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Application student not found",
+            )
+        routing_context = _build_routing_context(app_obj.answers or {}, student)
+        next_node = _resolve_next_workflow_node(
+            db, app_obj.form_id, current_node.id, routing_context
+        )
+        if next_node.node_type == "END":
+            app_obj.status = "APPROVED"
+            app_obj.current_node_id = None
+            app_obj.completed_at = now
+        elif next_node.node_type == "OFFICE":
+            app_obj.status = "IN_PROGRESS"
+            app_obj.current_node_id = next_node.id
+            app_obj.completed_at = None
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Invalid workflow target node",
+            )
+        history_action = "APPROVED"
+    elif payload.action == "REJECT":
+        app_obj.status = "REJECTED"
+        app_obj.current_node_id = None
+        app_obj.completed_at = now
+        history_action = "REJECTED"
+    else:
+        app_obj.status = "CORRECTION_REQUIRED"
+        app_obj.completed_at = None
+        history_action = "CORRECTION_REQUESTED"
+
+    db.add(
+        ApplicationHistory(
+            application_id=app_obj.id,
+            actor_user_id=current_user.id,
+            stage_office_id=office_id,
+            action=history_action,
+            comment=payload.comment,
+            timestamp=now,
+        )
+    )
+
+    app_id = app_obj.id
+    db.commit()
+    db.expire(app_obj)
+
+    loaded = _load_application_detail(db, app_id)
+    if loaded is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load updated application",
+        )
+    return _serialize_application_detail(loaded)
