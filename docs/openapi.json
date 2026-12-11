@@ -787,6 +787,159 @@
         }
       }
     },
+    "/api/student/applications": {
+      "get": {
+        "tags": [
+          "student-applications"
+        ],
+        "summary": "List Student Applications",
+        "description": "List the current student's applications ordered newest-first.",
+        "operationId": "list_student_applications_api_student_applications_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "IN_PROGRESS",
+                    "CORRECTION_REQUIRED",
+                    "APPROVED",
+                    "REJECTED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "form_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Form Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApplicationSummaryResponse"
+                  },
+                  "title": "Response List Student Applications Api Student Applications Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/student/applications/{application_id}": {
+      "get": {
+        "tags": [
+          "student-applications"
+        ],
+        "summary": "Get Student Application",
+        "description": "Return full details, schema, documents metadata, and history for a student's application.",
+        "operationId": "get_student_application_api_student_applications__application_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health Check",
@@ -841,6 +994,12 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "IN_PROGRESS",
+              "CORRECTION_REQUIRED",
+              "APPROVED",
+              "REJECTED"
+            ],
             "title": "Status"
           },
           "current_node_id": {
@@ -893,6 +1052,13 @@
             ],
             "title": "Completed At"
           },
+          "fields_schema": {
+            "items": {
+              "$ref": "#/components/schemas/FormFieldSchema"
+            },
+            "type": "array",
+            "title": "Fields Schema"
+          },
           "answers": {
             "additionalProperties": true,
             "type": "object",
@@ -927,6 +1093,7 @@
           "current_office_name",
           "submitted_at",
           "completed_at",
+          "fields_schema",
           "answers",
           "documents",
           "history"
@@ -1002,6 +1169,117 @@
           "timestamp"
         ],
         "title": "ApplicationHistoryResponse"
+      },
+      "ApplicationSummaryResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "form_id": {
+            "type": "integer",
+            "title": "Form Id"
+          },
+          "form_title": {
+            "type": "string",
+            "title": "Form Title"
+          },
+          "student_id": {
+            "type": "integer",
+            "title": "Student Id"
+          },
+          "student_roll_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Roll Number"
+          },
+          "student_name": {
+            "type": "string",
+            "title": "Student Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "IN_PROGRESS",
+              "CORRECTION_REQUIRED",
+              "APPROVED",
+              "REJECTED"
+            ],
+            "title": "Status"
+          },
+          "current_node_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Node Id"
+          },
+          "current_office_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Office Id"
+          },
+          "current_office_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Office Name"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submitted At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "form_id",
+          "form_title",
+          "student_id",
+          "student_roll_number",
+          "student_name",
+          "status",
+          "current_node_id",
+          "current_office_id",
+          "current_office_name",
+          "submitted_at",
+          "completed_at"
+        ],
+        "title": "ApplicationSummaryResponse"
       },
       "Body_submit_student_form_api_student_forms__form_id__submit_post": {
         "properties": {
