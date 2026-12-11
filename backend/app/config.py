@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +18,14 @@ class Settings(BaseSettings):
         "image/png",
         "image/jpeg",
     )
+    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    @property
+    def resolved_upload_dir(self) -> Path:
+        upload_path = Path(self.UPLOAD_DIR)
+        if upload_path.is_absolute():
+            return upload_path
+        return (Path(__file__).resolve().parent.parent / self.UPLOAD_DIR).resolve()
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
