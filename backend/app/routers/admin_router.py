@@ -5,15 +5,16 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password, require_roles
 from app.database import get_db
-from app.models import Form, Office, User, WorkflowNode
+from app.models import Application, Form, Office, User, WorkflowNode
 from app.schemas import (
+    AdminStatsResponse,
     CreateOfficeRequest,
     OfficeStatusUpdateRequest,
     OfficeUserResponse,
     OfficeWithUserResponse,
 )
 
-router = APIRouter(prefix="/api/admin/offices", tags=["admin"])
+router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
 def _to_office_with_user(
@@ -34,7 +35,7 @@ def _to_office_with_user(
     )
 
 
-@router.get("", response_model=list[OfficeWithUserResponse])
+@router.get("/offices", response_model=list[OfficeWithUserResponse])
 def list_offices(
     _admin: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
@@ -50,7 +51,7 @@ def list_offices(
 
 
 @router.post(
-    "",
+    "/offices",
     response_model=OfficeWithUserResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -105,7 +106,7 @@ def create_office(
     return _to_office_with_user(office, office_user)
 
 
-@router.patch("/{office_id}/status", response_model=OfficeWithUserResponse)
+@router.patch("/offices/{office_id}/status", response_model=OfficeWithUserResponse)
 def update_office_status(
     office_id: int,
     payload: OfficeStatusUpdateRequest,
@@ -147,3 +148,56 @@ def update_office_status(
     if office_user is not None:
         db.refresh(office_user)
     return _to_office_with_user(office, office_user)
+
+
+@router.get("/stats", response_model=AdminStatsResponse)
+def get_admin_stats(
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Return operational counts across offices, students, forms, and applications using SQL aggregates."""
+    total_offices, active_offices = db.execute(
+        select(
+            func.count(Office.id),
+            func.count(Office.id).filter(Office.is_active.is_(True)),
+        )
+    ).one()
+
+    total_students = (
+        db.scalar(select(func.count(User.id)).where(User.role == "STUDENT")) or 0
+    )
+
+    total_forms, published_forms = db.execute(
+        select(
+            func.count(Form.id),
+            func.count(Form.id).filter(Form.is_published.is_(True)),
+        )
+    ).one()
+
+    status_rows = db.execute(
+        select(Application.status, func.count(Application.id)).group_by(
+            Application.status
+        )
+    ).all()
+
+    applications_by_status: dict[str, int] = {
+        "IN_PROGRESS": 0,
+        "CORRECTION_REQUIRED": 0,
+        "APPROVED": 0,
+        "REJECTED": 0,
+    }
+    total_applications = 0
+    for app_status, count in status_rows:
+        count_int = int(count)
+        applications_by_status[app_status] = count_int
+        total_applications += count_int
+
+    return AdminStatsResponse(
+        total_offices=int(total_offices or 0),
+        active_offices=int(active_offices or 0),
+        total_students=int(total_students),
+        total_forms=int(total_forms or 0),
+        published_forms=int(published_forms or 0),
+        total_applications=total_applications,
+        applications_by_status=applications_by_status,
+    )

@@ -52,7 +52,9 @@ def client(db_session: Session):
 
 def auth_headers_for(user: User) -> dict[str, str]:
     """Generate Authorization headers for a test user."""
-    token = create_access_token(user_id=user.id, role=user.role)
+    token = create_access_token(
+        user_id=user.id, role=user.role, token_version=user.token_version
+    )
     return {"Authorization": f"Bearer {token}"}
 
 

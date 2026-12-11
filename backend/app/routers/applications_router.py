@@ -17,7 +17,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth import require_roles
@@ -1091,3 +1091,97 @@ def download_document(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get(
+    "/admin/applications",
+    response_model=list[ApplicationSummaryResponse],
+    tags=["admin"],
+)
+def list_admin_applications(
+    app_status: ApplicationStatus | None = Query(default=None, alias="status"),
+    form_id: int | None = Query(default=None, ge=1),
+    office_id: int | None = Query(default=None, ge=1),
+    student_id: int | None = Query(default=None, ge=1),
+    search: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """List all applications across the university with optional audit filters, newest-first."""
+    filters = []
+    if office_id is not None:
+        filters.append(
+            or_(
+                exists().where(
+                    Form.id == Application.form_id,
+                    Form.issued_by_office_id == office_id,
+                ),
+                exists().where(
+                    WorkflowNode.id == Application.current_node_id,
+                    WorkflowNode.office_id == office_id,
+                ),
+                exists().where(
+                    ApplicationHistory.application_id == Application.id,
+                    ApplicationHistory.stage_office_id == office_id,
+                ),
+            )
+        )
+    if student_id is not None:
+        filters.append(Application.student_id == student_id)
+    if search is not None:
+        cleaned_search = search.strip()
+        if cleaned_search:
+            escaped = (
+                cleaned_search.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            pattern = f"%{escaped}%"
+            filters.append(
+                or_(
+                    exists().where(
+                        User.id == Application.student_id,
+                        or_(
+                            User.full_name.ilike(pattern, escape="\\"),
+                            User.roll_number.ilike(pattern, escape="\\"),
+                            User.email.ilike(pattern, escape="\\"),
+                        ),
+                    ),
+                    exists().where(
+                        Form.id == Application.form_id,
+                        Form.title.ilike(pattern, escape="\\"),
+                    ),
+                )
+            )
+
+    return _fetch_application_summaries(
+        db,
+        *filters,
+        order_by=(Application.submitted_at.desc(), Application.id.desc()),
+        app_status=app_status,
+        form_id=form_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/admin/applications/{application_id}",
+    response_model=ApplicationDetailResponse,
+    tags=["admin"],
+)
+def get_admin_application(
+    application_id: int,
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Return full application details, documents metadata, and audit history for admins."""
+    app_obj = _load_application_detail(db, application_id)
+    if app_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
+        )
+    return _serialize_application_detail(app_obj)
