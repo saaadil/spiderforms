@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import hash_password
 from app.config import settings
 from app.crypto import verify_master_kek
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal
 from app.models import User
 from app.routers import admin_router, applications_router, auth_router, forms_router
 
@@ -13,7 +13,6 @@ from app.routers import admin_router, applications_router, auth_router, forms_ro
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     verify_master_kek()
-    Base.metadata.create_all(bind=engine)
     if settings.SEED_ADMIN_EMAIL and settings.SEED_ADMIN_PASSWORD:
         normalized_email = settings.SEED_ADMIN_EMAIL.strip().lower()
         if normalized_email:
