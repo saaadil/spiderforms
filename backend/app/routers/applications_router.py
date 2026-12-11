@@ -1,0 +1,486 @@
+from datetime import date
+import json
+import math
+from pathlib import Path
+import re
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form as FormField,
+    HTTPException,
+    UploadFile,
+    status,
+)
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.auth import require_roles
+from app.config import settings
+from app.crypto import encrypt_and_save_file, validate_uploaded_bytes
+from app.dag import resolve_next_node_id
+from app.database import get_db
+from app.models import (
+    Application,
+    ApplicationHistory,
+    Document,
+    Form,
+    Office,
+    User,
+    WorkflowEdge,
+    WorkflowNode,
+    utcnow,
+)
+from app.schemas import (
+    ApplicationDetailResponse,
+    ApplicationHistoryResponse,
+    ApplicationSummaryResponse,
+    DocumentMetadataResponse,
+)
+
+router = APIRouter(prefix="/api")
+
+DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+FILENAME_BAD_CHARS = re.compile(r"[^A-Za-z0-9._ -]")
+MAX_TEXT_LENGTH = 5000
+
+
+def _reject_non_finite_json(token: str) -> None:
+    raise ValueError(f"Invalid JSON numeric constant: {token}")
+
+
+def _validate_field_value(field_id: str, fdef: dict, val: object) -> object:
+    """Validate and normalize a single non-file answer value against its field schema."""
+    ftype = fdef["type"]
+
+    if ftype == "number":
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(val)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' must be a finite number",
+            )
+        return val
+
+    if ftype == "checkbox":
+        if not isinstance(val, bool):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' must be a boolean",
+            )
+        return val
+
+    if ftype == "select":
+        options = fdef.get("options") or []
+        if not isinstance(val, str) or val not in options:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' must be one of the allowed options",
+            )
+        return val
+
+    if ftype == "date":
+        if not isinstance(val, str):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' must be a YYYY-MM-DD date string",
+            )
+        cleaned = val.strip()
+        if not DATE_PATTERN.fullmatch(cleaned):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' must be in YYYY-MM-DD format",
+            )
+        try:
+            date.fromisoformat(cleaned)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' is not a valid calendar date",
+            )
+        return cleaned
+
+    if ftype in ("text", "textarea"):
+        if not isinstance(val, str):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' must be a string",
+            )
+        cleaned = val.strip()
+        if len(cleaned) > MAX_TEXT_LENGTH:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Field '{field_id}' exceeds maximum length of {MAX_TEXT_LENGTH} characters",
+            )
+        return cleaned
+
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Unsupported field type '{ftype}' for '{field_id}'",
+    )
+
+
+def _validate_and_normalize_answers(
+    answers_json: str, fields_schema: list[dict]
+) -> dict:
+    """Parse answers_json and validate every field against form.fields_schema."""
+    try:
+        raw_answers = json.loads(answers_json, parse_constant=_reject_non_finite_json)
+    except (json.JSONDecodeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="answers_json must be a valid JSON object",
+        )
+
+    if not isinstance(raw_answers, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="answers_json must be a JSON object",
+        )
+
+    non_file_fields = {f["id"]: f for f in fields_schema if f.get("type") != "file"}
+    file_fields = {f["id"]: f for f in fields_schema if f.get("type") == "file"}
+
+    for key in raw_answers:
+        if key in file_fields:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File field '{key}' cannot be submitted in answers_json",
+            )
+        if key not in non_file_fields:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown field '{key}' in answers_json",
+            )
+
+    validated_answers: dict = {}
+    for field_id, fdef in non_file_fields.items():
+        required = bool(fdef.get("required", True))
+        if field_id not in raw_answers:
+            if required:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Missing required field '{field_id}'",
+                )
+            continue
+
+        val = raw_answers[field_id]
+        is_missing = val is None or (isinstance(val, str) and not val.strip())
+        if is_missing:
+            if required:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Missing required field '{field_id}'",
+                )
+            continue
+
+        validated_answers[field_id] = _validate_field_value(field_id, fdef, val)
+
+    return validated_answers
+
+
+def _sanitize_filename(name: str | None) -> str:
+    """Sanitize uploaded filename while preserving safe extension characters."""
+    base = Path(name or "document").name
+    cleaned = FILENAME_BAD_CHARS.sub("_", base).strip(" .")
+    if not cleaned:
+        return "document"
+    return cleaned[:200]
+
+
+def _validate_and_read_files(
+    file_field_ids: list[str],
+    files: list[UploadFile],
+    fields_schema: list[dict],
+) -> list[tuple[str, str, str, bytes]]:
+    """Validate uploaded file pairings, requirements, sizes, and MIME types in memory."""
+    if len(files) != len(file_field_ids):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Number of files must match file_field_ids",
+        )
+
+    file_fields = {f["id"]: f for f in fields_schema if f.get("type") == "file"}
+    seen_ids: set[str] = set()
+    for fid in file_field_ids:
+        if fid in seen_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Duplicate file field '{fid}'",
+            )
+        if fid not in file_fields:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid or non-file field '{fid}'",
+            )
+        seen_ids.add(fid)
+
+    for fid, fdef in file_fields.items():
+        if bool(fdef.get("required", True)) and fid not in seen_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Missing required file for field '{fid}'",
+            )
+
+    prepared: list[tuple[str, str, str, bytes]] = []
+    for fid, upload in zip(file_field_ids, files):
+        raw_bytes = upload.file.read(settings.MAX_FILE_SIZE_BYTES + 1)
+        detected_mime = validate_uploaded_bytes(raw_bytes)
+        safe_name = _sanitize_filename(upload.filename)
+        prepared.append((fid, safe_name, detected_mime, raw_bytes))
+
+    return prepared
+
+
+def _cleanup_files(stored_names: list[str]) -> None:
+    """Best-effort cleanup of written encrypted files after a failed transaction."""
+    upload_dir = settings.resolved_upload_dir
+    for stored_name in stored_names:
+        try:
+            (upload_dir / Path(stored_name).name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _load_application_detail(db: Session, application_id: int) -> Application | None:
+    """Load an Application with all relations needed for zero-N+1 detail serialization."""
+    stmt = (
+        select(Application)
+        .options(
+            joinedload(Application.form),
+            joinedload(Application.student),
+            joinedload(Application.current_node).joinedload(WorkflowNode.office),
+            selectinload(Application.documents),
+            selectinload(Application.history).joinedload(ApplicationHistory.actor),
+            selectinload(Application.history).joinedload(
+                ApplicationHistory.stage_office
+            ),
+        )
+        .where(Application.id == application_id)
+    )
+    return db.scalar(stmt)
+
+
+def _build_summary_kwargs(app_obj: Application) -> dict:
+    current_node = app_obj.current_node
+    current_office = current_node.office if current_node is not None else None
+    return {
+        "id": app_obj.id,
+        "form_id": app_obj.form_id,
+        "form_title": app_obj.form.title,
+        "student_id": app_obj.student_id,
+        "student_roll_number": app_obj.student.roll_number,
+        "student_name": app_obj.student.full_name,
+        "status": app_obj.status,
+        "current_node_id": app_obj.current_node_id,
+        "current_office_id": current_office.id if current_office is not None else None,
+        "current_office_name": (
+            current_office.name if current_office is not None else None
+        ),
+        "submitted_at": app_obj.submitted_at,
+        "completed_at": app_obj.completed_at,
+    }
+
+
+def _serialize_application_summary(app_obj: Application) -> ApplicationSummaryResponse:
+    """Serialize a loaded Application into ApplicationSummaryResponse without extra queries."""
+    return ApplicationSummaryResponse(**_build_summary_kwargs(app_obj))
+
+
+def _serialize_application_detail(app_obj: Application) -> ApplicationDetailResponse:
+    """Serialize a loaded Application into ApplicationDetailResponse without extra queries."""
+    sorted_docs = sorted(app_obj.documents, key=lambda doc: doc.id)
+    sorted_history = sorted(
+        app_obj.history, key=lambda entry: (entry.timestamp, entry.id)
+    )
+    return ApplicationDetailResponse(
+        **_build_summary_kwargs(app_obj),
+        answers=app_obj.answers or {},
+        documents=[
+            DocumentMetadataResponse.model_validate(doc) for doc in sorted_docs
+        ],
+        history=[
+            ApplicationHistoryResponse(
+                id=entry.id,
+                actor_user_id=entry.actor_user_id,
+                actor_name=entry.actor.full_name,
+                stage_office_id=entry.stage_office_id,
+                stage_office_name=(
+                    entry.stage_office.name
+                    if entry.stage_office is not None
+                    else None
+                ),
+                action=entry.action,
+                comment=entry.comment,
+                timestamp=entry.timestamp,
+            )
+            for entry in sorted_history
+        ],
+    )
+
+
+@router.post(
+    "/student/forms/{form_id}/submit",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ApplicationDetailResponse,
+    tags=["student-applications"],
+)
+def submit_student_form(
+    form_id: int,
+    answers_json: str = FormField(...),
+    file_field_ids: list[str] = FormField(default=[]),
+    files: list[UploadFile] = File(default=[]),
+    current_user: User = Depends(require_roles("STUDENT")),
+    db: Session = Depends(get_db),
+):
+    """Validate answers and uploads, route initial DAG stage, encrypt files, and persist application."""
+    form = db.scalar(
+        select(Form)
+        .join(Office, Form.issued_by_office_id == Office.id)
+        .where(
+            Form.id == form_id,
+            Form.is_published.is_(True),
+            Office.is_active.is_(True),
+        )
+    )
+    if form is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Form not found",
+        )
+
+    if form.target_departments and current_user.department_id not in form.target_departments:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not eligible to submit this form",
+        )
+    if form.target_years and current_user.academic_year not in form.target_years:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not eligible to submit this form",
+        )
+
+    fields_schema = form.fields_schema or []
+    validated_answers = _validate_and_normalize_answers(answers_json, fields_schema)
+    prepared_files = _validate_and_read_files(file_field_ids, files, fields_schema)
+
+    nodes = list(
+        db.scalars(select(WorkflowNode).where(WorkflowNode.form_id == form.id)).all()
+    )
+    edges = list(
+        db.scalars(
+            select(WorkflowEdge)
+            .where(WorkflowEdge.form_id == form.id)
+            .order_by(WorkflowEdge.priority.asc(), WorkflowEdge.id.asc())
+        ).all()
+    )
+    nodes_by_id = {n.id: n for n in nodes}
+    start_nodes = [n for n in nodes if n.node_type == "START"]
+    if len(start_nodes) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Form workflow is missing a valid START node",
+        )
+    start_node = start_nodes[0]
+
+    edge_dicts = [
+        {
+            "source_node_id": edge.source_node_id,
+            "target_node_id": edge.target_node_id,
+            "priority": edge.priority,
+            "condition": edge.condition,
+        }
+        for edge in edges
+    ]
+
+    routing_context: dict = dict(validated_answers)
+    if current_user.academic_year is not None:
+        routing_context["student.academic_year"] = current_user.academic_year
+    if current_user.department_id is not None:
+        routing_context["student.department_id"] = current_user.department_id
+
+    try:
+        next_node_id = resolve_next_node_id(start_node.id, edge_dicts, routing_context)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        )
+
+    next_node = nodes_by_id.get(next_node_id)
+    if next_node is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Resolved workflow node not found",
+        )
+
+    now = utcnow()
+    if next_node.node_type == "END":
+        app_status = "APPROVED"
+        current_node_id = None
+        completed_at = now
+    else:
+        app_status = "IN_PROGRESS"
+        current_node_id = next_node.id
+        completed_at = None
+
+    written_files: list[str] = []
+    try:
+        application = Application(
+            form_id=form.id,
+            student_id=current_user.id,
+            answers=validated_answers,
+            status=app_status,
+            current_node_id=current_node_id,
+            submitted_at=now,
+            completed_at=completed_at,
+        )
+        db.add(application)
+        db.flush()
+        application_id = application.id
+
+        for fid, safe_filename, detected_mime, raw_bytes in prepared_files:
+            stored_uuid_name, encrypted_dek, file_nonce = encrypt_and_save_file(
+                raw_bytes
+            )
+            written_files.append(stored_uuid_name)
+            db.add(
+                Document(
+                    application_id=application_id,
+                    field_id=fid,
+                    original_filename=safe_filename,
+                    stored_uuid_name=stored_uuid_name,
+                    mime_type=detected_mime,
+                    encrypted_dek=encrypted_dek,
+                    file_nonce=file_nonce,
+                    file_size=len(raw_bytes),
+                )
+            )
+
+        db.add(
+            ApplicationHistory(
+                application_id=application_id,
+                actor_user_id=current_user.id,
+                stage_office_id=None,
+                action="SUBMITTED",
+                comment=None,
+                timestamp=now,
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        _cleanup_files(written_files)
+        raise
+
+    loaded = _load_application_detail(db, application_id)
+    if loaded is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to load submitted application",
+        )
+    return _serialize_application_detail(loaded)
