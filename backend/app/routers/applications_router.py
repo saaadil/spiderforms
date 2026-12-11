@@ -3,7 +3,9 @@ import json
 import math
 from pathlib import Path
 import re
+import urllib.parse
 
+from cryptography.exceptions import InvalidTag
 from fastapi import (
     APIRouter,
     Depends,
@@ -11,6 +13,7 @@ from fastapi import (
     Form as FormField,
     HTTPException,
     Query,
+    Response,
     UploadFile,
     status,
 )
@@ -19,7 +22,11 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth import require_roles
 from app.config import settings
-from app.crypto import encrypt_and_save_file, validate_uploaded_bytes
+from app.crypto import (
+    decrypt_stored_file,
+    encrypt_and_save_file,
+    validate_uploaded_bytes,
+)
 from app.dag import resolve_next_node_id
 from app.database import get_db
 from app.models import (
@@ -47,6 +54,9 @@ router = APIRouter(prefix="/api")
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 FILENAME_BAD_CHARS = re.compile(r"[^A-Za-z0-9._ -]")
 MAX_TEXT_LENGTH = 5000
+INLINE_PREVIEW_MIME_TYPES = frozenset(
+    {"application/pdf", "image/png", "image/jpeg", "image/webp"}
+)
 
 
 def _reject_non_finite_json(token: str) -> None:
@@ -974,3 +984,110 @@ def act_on_office_application(
             detail="Failed to load updated application",
         )
     return _serialize_application_detail(loaded)
+
+
+def _build_content_disposition(filename: str, *, inline: bool) -> str:
+    """Build a hardened RFC 6266 Content-Disposition header with ASCII and UTF-8 filenames."""
+    base = Path(filename.replace("\\", "/")).name
+    cleaned = "".join(c for c in base if ord(c) >= 32 and ord(c) != 127)
+    safe_name = cleaned.replace('"', "_").replace("\\", "_").strip()
+    if safe_name in ("", ".", ".."):
+        safe_name = "document"
+
+    ascii_name = "".join("_" if ord(c) >= 128 else c for c in safe_name)
+    if not ascii_name.strip("_ ."):
+        ascii_name = "document"
+
+    encoded_name = urllib.parse.quote(safe_name, safe="")
+    disposition = "inline" if inline else "attachment"
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded_name}'
+
+
+@router.get(
+    "/documents/{document_id}/download",
+    response_class=Response,
+    tags=["documents"],
+    responses={
+        200: {
+            "content": {
+                "application/octet-stream": {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+            },
+            "description": "Decrypted document binary payload",
+        }
+    },
+)
+def download_document(
+    document_id: int,
+    inline: bool = Query(default=False),
+    current_user: User = Depends(require_roles("STUDENT", "OFFICE", "ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Authorize caller, decrypt an uploaded document on demand, and stream with security headers."""
+    office_id: int | None = None
+    if current_user.role == "OFFICE":
+        office_id = _require_office_id(current_user)
+
+    load_options = [joinedload(Document.application)]
+    if current_user.role == "OFFICE":
+        load_options.extend(
+            [
+                joinedload(Document.application).joinedload(Application.form),
+                joinedload(Document.application).joinedload(Application.current_node),
+                joinedload(Document.application).selectinload(Application.history),
+            ]
+        )
+
+    doc = db.scalar(
+        select(Document).options(*load_options).where(Document.id == document_id)
+    )
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+
+    if current_user.role == "STUDENT":
+        if doc.application.student_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this document",
+            )
+    elif current_user.role == "OFFICE":
+        assert office_id is not None
+        if not _office_can_view_application(doc.application, office_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this document",
+            )
+
+    try:
+        plaintext = decrypt_stored_file(
+            doc.stored_uuid_name,
+            doc.encrypted_dek,
+            doc.file_nonce,
+        )
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Stored document file is unavailable",
+        )
+    except (InvalidTag, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Document decryption failed",
+        )
+
+    use_inline = inline and (doc.mime_type in INLINE_PREVIEW_MIME_TYPES)
+    return Response(
+        content=plaintext,
+        media_type=doc.mime_type,
+        headers={
+            "Content-Disposition": _build_content_disposition(
+                doc.original_filename, inline=use_inline
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
