@@ -189,7 +189,8 @@ export function parseContentDispositionFilename(
 }
 
 export async function apiDownloadBlob(
-  path: string
+  path: string,
+  signal?: AbortSignal
 ): Promise<{ blob: Blob; filename: string | null }> {
   const normalizedPath = path.startsWith("http")
     ? path
@@ -206,6 +207,7 @@ export async function apiDownloadBlob(
   const response = await globalThis.fetch(normalizedPath, {
     method: "GET",
     headers,
+    signal,
   })
 
   if (response.status === 401 && sentBearer) {
