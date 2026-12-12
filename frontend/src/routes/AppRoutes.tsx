@@ -1,3 +1,5 @@
+import { Suspense, lazy, type ReactNode } from "react"
+import { Loader2 } from "lucide-react"
 import { Route, Routes } from "react-router"
 
 import { AppShell } from "@/components/layout/AppShell"
@@ -12,6 +14,47 @@ import {
   RequireAuth,
   RequireRole,
 } from "@/routes/RouteGuards"
+
+const AdminDashboardPage = lazy(() =>
+  import("@/pages/admin/AdminDashboardPage").then((m) => ({
+    default: m.AdminDashboardPage,
+  }))
+)
+const AdminOfficesPage = lazy(() =>
+  import("@/pages/admin/AdminOfficesPage").then((m) => ({
+    default: m.AdminOfficesPage,
+  }))
+)
+const AdminUsersPage = lazy(() =>
+  import("@/pages/admin/AdminUsersPage").then((m) => ({
+    default: m.AdminUsersPage,
+  }))
+)
+const AdminFormsPage = lazy(() =>
+  import("@/pages/admin/AdminFormsPage").then((m) => ({
+    default: m.AdminFormsPage,
+  }))
+)
+const AdminApplicationsPage = lazy(() =>
+  import("@/pages/admin/AdminApplicationsPage").then((m) => ({
+    default: m.AdminApplicationsPage,
+  }))
+)
+
+function PageLoader({ children }: { children: ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[240px] items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          Loading view...
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  )
+}
 
 export function AppRoutes() {
   return (
@@ -28,7 +71,46 @@ export function AppRoutes() {
           <Route path="/account/security" element={<AccountSecurityPage />} />
 
           <Route element={<RequireRole allowedRoles={["ADMIN"]} />}>
-            <Route path="/admin" element={<RoleHomePage expectedRole="ADMIN" />} />
+            <Route
+              path="/admin"
+              element={
+                <PageLoader>
+                  <AdminDashboardPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/admin/offices"
+              element={
+                <PageLoader>
+                  <AdminOfficesPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/admin/users"
+              element={
+                <PageLoader>
+                  <AdminUsersPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/admin/forms"
+              element={
+                <PageLoader>
+                  <AdminFormsPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/admin/applications"
+              element={
+                <PageLoader>
+                  <AdminApplicationsPage />
+                </PageLoader>
+              }
+            />
           </Route>
 
           <Route element={<RequireRole allowedRoles={["OFFICE"]} />}>
