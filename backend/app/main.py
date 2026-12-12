@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import Depends, FastAPI, status
+from fastapi import Depends, FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password, verify_jwt_secret
@@ -35,7 +36,10 @@ async def lifespan(app: FastAPI):
                             role="ADMIN",
                         )
                     )
-                    db.commit()
+                    try:
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()
             finally:
                 db.close()
     yield
@@ -49,7 +53,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-Total-Count"],
 )
 
 app.include_router(auth_router.router)
@@ -64,7 +68,7 @@ app.include_router(applications_router.router)
     responses={503: {"model": HealthResponse}},
     tags=["health"],
 )
-def health_check(db: Session = Depends(get_db)):
+def health_check(response: Response, db: Session = Depends(get_db)):
     """Read-only readiness probe verifying PostgreSQL connectivity and upload storage access."""
     database_state: Literal["ok", "error"] = "ok"
     try:
@@ -97,5 +101,7 @@ def health_check(db: Session = Depends(get_db)):
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=payload.model_dump(),
+            headers={"Cache-Control": "no-store"},
         )
+    response.headers["Cache-Control"] = "no-store"
     return payload

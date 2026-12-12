@@ -3,7 +3,13 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.auth import create_access_token, get_current_user, hash_password, verify_password
+from app.auth import (
+    create_access_token,
+    get_current_user,
+    get_dummy_password_hash,
+    hash_password,
+    verify_password,
+)
 from app.database import get_db
 from app.models import Office, User
 from app.schemas import (
@@ -24,7 +30,11 @@ router = APIRouter(prefix="/api")
     status_code=status.HTTP_201_CREATED,
     tags=["auth"],
 )
-def signup_student(payload: StudentSignupRequest, db: Session = Depends(get_db)):
+def signup_student(
+    payload: StudentSignupRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+):
     """Register a new student account linked to an active DEPARTMENT office."""
     department = db.scalar(
         select(Office).where(
@@ -68,19 +78,20 @@ def signup_student(payload: StudentSignupRequest, db: Session = Depends(get_db))
     db.add(student)
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Roll number or email already registered",
-        )
+        ) from exc
 
     db.refresh(student)
+    response.headers["Cache-Control"] = "no-store"
     return student
 
 
 @router.post("/auth/login", response_model=TokenResponse, tags=["auth"])
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
     """Authenticate students by roll number or office/admin users by email."""
     if "@" in payload.identifier:
         stmt = (
@@ -102,11 +113,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         )
 
     user = db.scalar(stmt)
-    if (
-        user is None
-        or not verify_password(payload.password, user.password_hash)
-        or not user.is_active
-    ):
+    target_hash = (
+        user.password_hash if user is not None else get_dummy_password_hash()
+    )
+    password_valid = verify_password(payload.password, target_hash)
+
+    if user is None or not password_valid or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
@@ -121,6 +133,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     access_token = create_access_token(
         user_id=user.id, role=user.role, token_version=user.token_version
     )
+    response.headers["Cache-Control"] = "no-store"
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
@@ -131,6 +144,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 @router.post("/auth/change-password", response_model=TokenResponse, tags=["auth"])
 def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -167,6 +181,7 @@ def change_password(
     access_token = create_access_token(
         user_id=user.id, role=user.role, token_version=user.token_version
     )
+    response.headers["Cache-Control"] = "no-store"
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
@@ -202,8 +217,9 @@ def logout_all(
 
 
 @router.get("/auth/me", response_model=UserResponse, tags=["auth"])
-def get_me(current_user: User = Depends(get_current_user)):
+def get_me(response: Response, current_user: User = Depends(get_current_user)):
     """Return the currently authenticated user's profile."""
+    response.headers["Cache-Control"] = "no-store"
     return current_user
 
 

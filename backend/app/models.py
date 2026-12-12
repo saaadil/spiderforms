@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -28,7 +29,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), nullable=False)  # STUDENT | OFFICE | ADMIN
+    role: Mapped[str] = mapped_column(String(20), nullable=False, index=True)  # STUDENT | OFFICE | ADMIN
     office_id: Mapped[int | None] = mapped_column(
         ForeignKey("offices.id"), unique=True, nullable=True
     )
@@ -123,7 +124,9 @@ class Application(Base):
     current_node_id: Mapped[int | None] = mapped_column(
         ForeignKey("workflow_nodes.id"), nullable=True, index=True
     )
-    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     form: Mapped[Form] = relationship("Form")
@@ -163,7 +166,9 @@ class ApplicationHistory(Base):
     application_id: Mapped[int] = mapped_column(
         ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    actor_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
     stage_office_id: Mapped[int | None] = mapped_column(
         ForeignKey("offices.id"), nullable=True, index=True
     )

@@ -1,6 +1,6 @@
-from datetime import datetime
 import math
 import re
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -29,6 +29,21 @@ def _strip_optional(value: str | None) -> str | None:
         return None
     cleaned = value.strip()
     return cleaned or None
+
+
+def build_ilike_pattern(raw: str | None) -> str | None:
+    """Strip search text and escape SQL LIKE wildcards for case-insensitive ilike matching."""
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    escaped = (
+        cleaned.replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+    return f"%{escaped}%"
 
 
 def _normalize_roll_number(value: str) -> str:
@@ -463,3 +478,11 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     database: Literal["ok", "error"]
     storage: Literal["ok", "error"]
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UserStatusUpdateRequest(BaseModel):
+    is_active: bool

@@ -282,15 +282,33 @@ def create_form(
     tags=["forms"],
 )
 def list_office_forms(
+    office_id: int | None = Query(default=None, ge=1),
     is_published: bool | None = Query(default=None),
-    current_user: User = Depends(require_roles("OFFICE")),
+    is_closed: bool | None = Query(default=None),
+    current_user: User = Depends(require_roles("OFFICE", "ADMIN")),
     db: Session = Depends(get_db),
 ):
-    office_id = _require_office_id(current_user)
-    query = db.query(Form).filter(Form.issued_by_office_id == office_id)
+    """List forms scoped to the caller's office, or across all offices for admins."""
+    if current_user.role == "OFFICE":
+        user_office_id = _require_office_id(current_user)
+        if office_id is not None and office_id != user_office_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access forms for another office",
+            )
+        target_office_id = user_office_id
+    else:
+        target_office_id = office_id
+
+    stmt = select(Form)
+    if target_office_id is not None:
+        stmt = stmt.where(Form.issued_by_office_id == target_office_id)
     if is_published is not None:
-        query = query.filter(Form.is_published.is_(is_published))
-    forms = query.order_by(Form.created_at.desc(), Form.id.desc()).all()
+        stmt = stmt.where(Form.is_published.is_(is_published))
+    if is_closed is not None:
+        stmt = stmt.where(Form.is_closed.is_(is_closed))
+
+    forms = db.scalars(stmt.order_by(Form.created_at.desc(), Form.id.desc())).all()
 
     return [
         FormSummaryResponse(
@@ -316,11 +334,19 @@ def list_office_forms(
 )
 def get_office_form(
     form_id: int,
-    current_user: User = Depends(require_roles("OFFICE")),
+    current_user: User = Depends(require_roles("OFFICE", "ADMIN")),
     db: Session = Depends(get_db),
 ):
-    office_id = _require_office_id(current_user)
-    form = _get_owned_form(db, form_id, office_id)
+    """Get form definition and workflow details for issuing office or admin."""
+    if current_user.role == "OFFICE":
+        office_id = _require_office_id(current_user)
+        form = _get_owned_form(db, form_id, office_id)
+    else:
+        form = db.get(Form, form_id)
+        if not form:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Form not found"
+            )
     return _build_form_detail(db, form)
 
 
@@ -439,7 +465,7 @@ def save_draft_workflow(
     try:
         validate_workflow_dag(temp_nodes, temp_edges)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     try:
         db.query(WorkflowEdge).filter(WorkflowEdge.form_id == form.id).delete(
@@ -554,7 +580,7 @@ def publish_form(
     try:
         validate_workflow_dag(dag_nodes, dag_edges)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     form.is_published = True
     db.commit()

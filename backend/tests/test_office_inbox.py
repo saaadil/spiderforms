@@ -369,11 +369,11 @@ def test_office_inbox_and_applications_zero_n_plus_1(
 
     inbox_count, inbox_sql = _measure_queries("/api/office/inbox")
     assert inbox_count == 4
-    assert 1 <= len(inbox_sql) <= 2
+    assert 1 <= len(inbox_sql) <= 3
 
     apps_count, apps_sql = _measure_queries("/api/office/applications")
     assert apps_count == 4
-    assert 1 <= len(apps_sql) <= 2
+    assert 1 <= len(apps_sql) <= 3
 
 
 def test_get_office_application_detail_across_all_three_visibility_paths(

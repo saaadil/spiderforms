@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+
+import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-import jwt
 from pwdlib import PasswordHash
 from sqlalchemy.orm import Session
 
@@ -30,6 +32,12 @@ def verify_password(plain: str, hashed: str) -> bool:
     return password_hasher.verify(plain, hashed)
 
 
+@lru_cache(maxsize=1)
+def get_dummy_password_hash() -> str:
+    """Cache a dummy Argon2 hash so missing-account logins take equal verification time."""
+    return hash_password("spiderforms-dummy-timing-guard")
+
+
 def create_access_token(user_id: int, role: str, token_version: int = 0) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
@@ -54,11 +62,11 @@ def get_current_user(
             algorithms=[settings.JWT_ALGORITHM],
         )
         user_id = int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
-        )
+        ) from exc
 
     tv = payload.get("tv")
     if not isinstance(tv, int) or isinstance(tv, bool):
