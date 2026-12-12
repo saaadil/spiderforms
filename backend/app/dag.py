@@ -1,5 +1,5 @@
-from collections import defaultdict, deque
 import operator
+from collections import defaultdict, deque
 
 OPS = {
     "==": operator.eq,

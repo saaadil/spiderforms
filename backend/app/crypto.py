@@ -1,10 +1,11 @@
 import base64
 import os
-from pathlib import Path
 import uuid
+from pathlib import Path
+
+import magic
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import HTTPException, status
-import magic
 
 from app.config import settings
 
