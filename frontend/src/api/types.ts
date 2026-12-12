@@ -1,0 +1,43 @@
+import type { components, paths } from "./schema"
+
+type Schemas = components["schemas"]
+
+export type UserResponse = Schemas["UserResponse"]
+export type TokenResponse = Schemas["TokenResponse"]
+export type LoginRequest = Schemas["LoginRequest"]
+export type StudentSignupRequest = Schemas["StudentSignupRequest"]
+export type ChangePasswordRequest = Schemas["ChangePasswordRequest"]
+export type DepartmentPublicResponse = Schemas["DepartmentPublicResponse"]
+export type HealthResponse = Schemas["HealthResponse"]
+export type ValidationError = Schemas["ValidationError"]
+export type HTTPValidationError = Schemas["HTTPValidationError"]
+
+export type AdminStatsResponse = Schemas["AdminStatsResponse"]
+export type AdminResetPasswordRequest = Schemas["AdminResetPasswordRequest"]
+export type UserStatusUpdateRequest = Schemas["UserStatusUpdateRequest"]
+export type CreateOfficeRequest = Schemas["CreateOfficeRequest"]
+export type OfficeStatusUpdateRequest = Schemas["OfficeStatusUpdateRequest"]
+export type OfficeWithUserResponse = Schemas["OfficeWithUserResponse"]
+export type OfficeDropdownResponse = Schemas["OfficeDropdownResponse"]
+export type FormFieldSchema = Schemas["FormFieldSchema"]
+export type FormSummaryResponse = Schemas["FormSummaryResponse"]
+export type FormDetailResponse = Schemas["FormDetailResponse"]
+export type FormUpsertRequest = Schemas["FormUpsertRequest"]
+export type FormStatusUpdateRequest = Schemas["FormStatusUpdateRequest"]
+export type WorkflowNodeInput = Schemas["WorkflowNodeInput"]
+export type WorkflowEdgeInput = Schemas["WorkflowEdgeInput"]
+export type WorkflowSaveRequest = Schemas["WorkflowSaveRequest"]
+export type WorkflowConditionSchema = Schemas["WorkflowConditionSchema"]
+export type StudentFormSummaryResponse = Schemas["StudentFormSummaryResponse"]
+export type StudentFormDetailResponse = Schemas["StudentFormDetailResponse"]
+export type ApplicationSummaryResponse = Schemas["ApplicationSummaryResponse"]
+export type ApplicationDetailResponse = Schemas["ApplicationDetailResponse"]
+export type ApplicationHistoryResponse = Schemas["ApplicationHistoryResponse"]
+export type DocumentMetadataResponse = Schemas["DocumentMetadataResponse"]
+export type OfficeActionRequest = Schemas["OfficeActionRequest"]
+
+export type UserRole = NonNullable<
+  NonNullable<paths["/api/admin/users"]["get"]["parameters"]["query"]>["role"]
+>
+export type ApplicationStatus = ApplicationSummaryResponse["status"]
+export type OfficeActionType = OfficeActionRequest["action"]
