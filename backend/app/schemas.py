@@ -323,6 +323,10 @@ class WorkflowEdgeResponse(BaseModel):
     condition: dict | None
 
 
+class FormStatusUpdateRequest(BaseModel):
+    is_closed: bool
+
+
 class FormSummaryResponse(BaseModel):
     id: int
     title: str
@@ -331,6 +335,7 @@ class FormSummaryResponse(BaseModel):
     target_departments: list[int] | None
     target_years: list[int] | None
     is_published: bool
+    is_closed: bool
     field_count: int
     created_at: datetime
 
@@ -345,6 +350,7 @@ class FormDetailResponse(BaseModel):
     target_departments: list[int] | None
     target_years: list[int] | None
     is_published: bool
+    is_closed: bool
     created_at: datetime
     nodes: list[WorkflowNodeResponse]
     edges: list[WorkflowEdgeResponse]
@@ -451,3 +457,9 @@ class AdminStatsResponse(BaseModel):
     published_forms: int
     total_applications: int
     applications_by_status: dict[str, int]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    database: Literal["ok", "error"]
+    storage: Literal["ok", "error"]

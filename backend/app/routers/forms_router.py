@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import require_roles
@@ -8,6 +9,7 @@ from app.models import Form, Office, User, WorkflowEdge, WorkflowNode
 from app.schemas import (
     FormDetailResponse,
     FormFieldSchema,
+    FormStatusUpdateRequest,
     FormSummaryResponse,
     FormUpsertRequest,
     OfficeDropdownResponse,
@@ -199,6 +201,7 @@ def _build_form_detail(db: Session, form: Form) -> FormDetailResponse:
         target_departments=form.target_departments,
         target_years=form.target_years,
         is_published=form.is_published,
+        is_closed=form.is_closed,
         created_at=form.created_at,
         nodes=[
             WorkflowNodeResponse(
@@ -265,6 +268,7 @@ def create_form(
         target_departments=payload.target_departments,
         target_years=payload.target_years,
         is_published=False,
+        is_closed=False,
     )
     db.add(form)
     db.commit()
@@ -297,6 +301,7 @@ def list_office_forms(
             target_departments=f.target_departments,
             target_years=f.target_years,
             is_published=f.is_published,
+            is_closed=f.is_closed,
             field_count=len(f.fields_schema or []),
             created_at=f.created_at,
         )
@@ -557,6 +562,49 @@ def publish_form(
     return _build_form_detail(db, form)
 
 
+@router.patch(
+    "/forms/{form_id}/status",
+    response_model=FormDetailResponse,
+    tags=["forms"],
+)
+def update_form_status(
+    form_id: int,
+    payload: FormStatusUpdateRequest,
+    current_user: User = Depends(require_roles("OFFICE", "ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Close or reopen a published form for new student submissions."""
+    if current_user.role == "OFFICE":
+        _require_office_id(current_user)
+
+    form = db.scalar(select(Form).where(Form.id == form_id).with_for_update())
+    if form is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Form not found",
+        )
+
+    if current_user.role == "OFFICE" and (
+        current_user.office_id is None
+        or form.issued_by_office_id != current_user.office_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to modify this form",
+        )
+
+    if not form.is_published:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only published forms can be closed or reopened",
+        )
+
+    form.is_closed = payload.is_closed
+    db.commit()
+    db.refresh(form)
+    return _build_form_detail(db, form)
+
+
 # --- Student Eligible Form Endpoints ---
 
 
@@ -572,7 +620,11 @@ def list_eligible_student_forms(
     rows = (
         db.query(Form, Office.name)
         .join(Office, Form.issued_by_office_id == Office.id)
-        .filter(Form.is_published.is_(True), Office.is_active.is_(True))
+        .filter(
+            Form.is_published.is_(True),
+            Form.is_closed.is_(False),
+            Office.is_active.is_(True),
+        )
         .order_by(Form.created_at.desc(), Form.id.desc())
         .all()
     )
@@ -609,6 +661,7 @@ def get_eligible_student_form(
         .filter(
             Form.id == form_id,
             Form.is_published.is_(True),
+            Form.is_closed.is_(False),
             Office.is_active.is_(True),
         )
         .first()
