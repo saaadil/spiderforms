@@ -1,23 +1,23 @@
-from datetime import date
 import json
 import math
-from pathlib import Path
 import re
 import urllib.parse
+from datetime import date
+from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from fastapi import (
     APIRouter,
     Depends,
     File,
-    Form as FormField,
     HTTPException,
     Query,
     Response,
     UploadFile,
     status,
 )
-from sqlalchemy import exists, or_, select
+from fastapi import Form as FormField
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth import require_roles
@@ -47,6 +47,7 @@ from app.schemas import (
     ApplicationSummaryResponse,
     DocumentMetadataResponse,
     OfficeActionRequest,
+    build_ilike_pattern,
 )
 
 router = APIRouter(prefix="/api")
@@ -110,11 +111,11 @@ def _validate_field_value(field_id: str, fdef: dict, val: object) -> object:
             )
         try:
             date.fromisoformat(cleaned)
-        except ValueError:
+        except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Field '{field_id}' is not a valid calendar date",
-            )
+            ) from exc
         return cleaned
 
     if ftype in ("text", "textarea"):
@@ -143,11 +144,11 @@ def _validate_and_normalize_answers(
     """Parse answers_json and validate every field against form.fields_schema."""
     try:
         raw_answers = json.loads(answers_json, parse_constant=_reject_non_finite_json)
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="answers_json must be a valid JSON object",
-        )
+        ) from exc
 
     if not isinstance(raw_answers, dict):
         raise HTTPException(
@@ -242,7 +243,7 @@ def _validate_and_read_files(
             )
 
     prepared: list[tuple[str, str, str, bytes]] = []
-    for fid, upload in zip(file_field_ids, files):
+    for fid, upload in zip(file_field_ids, files, strict=True):
         raw_bytes = upload.file.read(settings.MAX_FILE_SIZE_BYTES + 1)
         detected_mime = validate_uploaded_bytes(raw_bytes)
         safe_name = _sanitize_filename(upload.filename)
@@ -356,7 +357,7 @@ def _resolve_next_workflow_node(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
-        )
+        ) from exc
 
     next_node = db.get(WorkflowNode, next_node_id)
     if next_node is None:
@@ -581,6 +582,7 @@ def submit_student_form(
 
 def _fetch_application_summaries(
     db: Session,
+    response: Response,
     *base_filters,
     order_by: tuple,
     app_status: ApplicationStatus | None = None,
@@ -588,18 +590,27 @@ def _fetch_application_summaries(
     limit: int = 50,
     offset: int = 0,
 ) -> list[ApplicationSummaryResponse]:
-    """Query and serialize ApplicationSummaryResponse rows without N+1 queries."""
+    """Query and serialize ApplicationSummaryResponse rows without N+1 queries and set X-Total-Count."""
+    filters = list(base_filters)
+    if app_status is not None:
+        filters.append(Application.status == app_status)
+    if form_id is not None:
+        filters.append(Application.form_id == form_id)
+
+    total = (
+        db.scalar(select(func.count(func.distinct(Application.id))).where(*filters))
+        or 0
+    )
+    response.headers["X-Total-Count"] = str(total)
+
     stmt = (
         select(Application)
         .options(*_summary_load_options())
-        .where(*base_filters)
+        .where(*filters)
+        .order_by(*order_by)
+        .offset(offset)
+        .limit(limit)
     )
-    if app_status is not None:
-        stmt = stmt.where(Application.status == app_status)
-    if form_id is not None:
-        stmt = stmt.where(Application.form_id == form_id)
-
-    stmt = stmt.order_by(*order_by).offset(offset).limit(limit)
     apps = db.scalars(stmt).all()
     return [_serialize_application_summary(app_obj) for app_obj in apps]
 
@@ -610,6 +621,7 @@ def _fetch_application_summaries(
     tags=["student-applications"],
 )
 def list_student_applications(
+    response: Response,
     app_status: ApplicationStatus | None = Query(default=None, alias="status"),
     form_id: int | None = Query(default=None, ge=1),
     limit: int = Query(default=50, ge=1, le=100),
@@ -620,6 +632,7 @@ def list_student_applications(
     """List the current student's applications ordered newest-first."""
     return _fetch_application_summaries(
         db,
+        response,
         Application.student_id == current_user.id,
         order_by=(Application.submitted_at.desc(), Application.id.desc()),
         app_status=app_status,
@@ -780,6 +793,7 @@ def resubmit_student_application(
     tags=["office-applications"],
 )
 def list_office_inbox(
+    response: Response,
     form_id: int | None = Query(default=None, ge=1),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -790,6 +804,7 @@ def list_office_inbox(
     office_id = _require_office_id(current_user)
     return _fetch_application_summaries(
         db,
+        response,
         Application.status == "IN_PROGRESS",
         Application.current_node.has(WorkflowNode.office_id == office_id),
         order_by=(Application.submitted_at.asc(), Application.id.asc()),
@@ -805,6 +820,7 @@ def list_office_inbox(
     tags=["office-applications"],
 )
 def list_office_applications(
+    response: Response,
     app_status: ApplicationStatus | None = Query(default=None, alias="status"),
     form_id: int | None = Query(default=None, ge=1),
     limit: int = Query(default=50, ge=1, le=100),
@@ -816,6 +832,7 @@ def list_office_applications(
     office_id = _require_office_id(current_user)
     return _fetch_application_summaries(
         db,
+        response,
         or_(
             Application.form.has(Form.issued_by_office_id == office_id),
             Application.current_node.has(WorkflowNode.office_id == office_id),
@@ -1073,16 +1090,16 @@ def download_document(
             doc.encrypted_dek,
             doc.file_nonce,
         )
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Stored document file is unavailable",
-        )
-    except (InvalidTag, ValueError):
+        ) from exc
+    except (InvalidTag, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Document decryption failed",
-        )
+        ) from exc
 
     use_inline = inline and (doc.mime_type in INLINE_PREVIEW_MIME_TYPES)
     return Response(
@@ -1104,6 +1121,7 @@ def download_document(
     tags=["admin"],
 )
 def list_admin_applications(
+    response: Response,
     app_status: ApplicationStatus | None = Query(default=None, alias="status"),
     form_id: int | None = Query(default=None, ge=1),
     office_id: int | None = Query(default=None, ge=1),
@@ -1135,34 +1153,28 @@ def list_admin_applications(
         )
     if student_id is not None:
         filters.append(Application.student_id == student_id)
-    if search is not None:
-        cleaned_search = search.strip()
-        if cleaned_search:
-            escaped = (
-                cleaned_search.replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            )
-            pattern = f"%{escaped}%"
-            filters.append(
-                or_(
-                    exists().where(
-                        User.id == Application.student_id,
-                        or_(
-                            User.full_name.ilike(pattern, escape="\\"),
-                            User.roll_number.ilike(pattern, escape="\\"),
-                            User.email.ilike(pattern, escape="\\"),
-                        ),
+    pattern = build_ilike_pattern(search)
+    if pattern is not None:
+        filters.append(
+            or_(
+                exists().where(
+                    User.id == Application.student_id,
+                    or_(
+                        User.full_name.ilike(pattern, escape="\\"),
+                        User.roll_number.ilike(pattern, escape="\\"),
+                        User.email.ilike(pattern, escape="\\"),
                     ),
-                    exists().where(
-                        Form.id == Application.form_id,
-                        Form.title.ilike(pattern, escape="\\"),
-                    ),
-                )
+                ),
+                exists().where(
+                    Form.id == Application.form_id,
+                    Form.title.ilike(pattern, escape="\\"),
+                ),
             )
+        )
 
     return _fetch_application_summaries(
         db,
+        response,
         *filters,
         order_by=(Application.submitted_at.desc(), Application.id.desc()),
         app_status=app_status,
