@@ -62,12 +62,17 @@ function isEditableTarget(target: EventTarget | null) {
     return false
   }
 
-  if (target.isContentEditable) {
+  if (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT" ||
+    target.isContentEditable
+  ) {
     return true
   }
 
   const editableParent = target.closest(
-    "input, textarea, select, [contenteditable='true']"
+    "input, textarea, select, [contenteditable]"
   )
   if (editableParent) {
     return true
