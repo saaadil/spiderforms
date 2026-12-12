@@ -99,9 +99,24 @@ describe("RouteGuards and LoginPage", () => {
     "redirects wrong role %s away from %s to their own home (%s)",
     async (role, targetPath, expectedHeading) => {
       setStoredToken("valid-token")
-      vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-        jsonResponse(makeUser(role), 200)
-      )
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const req = input as Request
+        if (req.url.endsWith("/api/admin/stats")) {
+          return jsonResponse(
+            {
+              total_offices: 0,
+              active_offices: 0,
+              total_students: 0,
+              total_forms: 0,
+              published_forms: 0,
+              total_applications: 0,
+              applications_by_status: {},
+            },
+            200
+          )
+        }
+        return jsonResponse(makeUser(role), 200)
+      })
 
       renderRoutes([targetPath])
       expect(
@@ -118,9 +133,24 @@ describe("RouteGuards and LoginPage", () => {
     "redirects authenticated %s away from /login and /signup to their role home",
     async (role, expectedHeading) => {
       setStoredToken("valid-token")
-      vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-        jsonResponse(makeUser(role), 200)
-      )
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const req = input as Request
+        if (req.url.endsWith("/api/admin/stats")) {
+          return jsonResponse(
+            {
+              total_offices: 0,
+              active_offices: 0,
+              total_students: 0,
+              total_forms: 0,
+              published_forms: 0,
+              total_applications: 0,
+              applications_by_status: {},
+            },
+            200
+          )
+        }
+        return jsonResponse(makeUser(role), 200)
+      })
 
       const first = renderRoutes(["/login"])
       expect(

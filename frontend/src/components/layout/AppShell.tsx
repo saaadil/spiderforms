@@ -1,7 +1,9 @@
 import { useState, type ComponentType } from "react"
 import {
   Building2,
+  ClipboardList,
   FileCheck2,
+  FileSpreadsheet,
   GraduationCap,
   LayoutDashboard,
   LogOut,
@@ -9,6 +11,7 @@ import {
   Moon,
   ShieldCheck,
   Sun,
+  Users,
   X,
 } from "lucide-react"
 import { NavLink, Outlet, useNavigate } from "react-router"
@@ -33,9 +36,29 @@ function getRoleNavItems(role: string): NavItem[] {
       return [
         {
           to: "/admin",
-          label: "Admin Overview",
+          label: "Overview",
           icon: LayoutDashboard,
           end: true,
+        },
+        {
+          to: "/admin/offices",
+          label: "Offices",
+          icon: Building2,
+        },
+        {
+          to: "/admin/users",
+          label: "Users",
+          icon: Users,
+        },
+        {
+          to: "/admin/forms",
+          label: "Forms",
+          icon: FileSpreadsheet,
+        },
+        {
+          to: "/admin/applications",
+          label: "Applications",
+          icon: ClipboardList,
         },
       ]
     case "OFFICE":
@@ -85,6 +108,7 @@ export function AppShell() {
     theme === "dark" ||
     (theme === "system" &&
       typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-color-scheme: dark)").matches)
 
   const handleToggleTheme = () => {
@@ -246,7 +270,7 @@ export function AppShell() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6">
-          <div className="mx-auto max-w-5xl">
+          <div className="mx-auto max-w-7xl">
             <Outlet />
           </div>
         </main>

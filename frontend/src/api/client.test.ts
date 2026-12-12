@@ -175,5 +175,18 @@ describe("api client utilities", () => {
       detail: "Expired",
     })
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
+
+    const controller = new AbortController()
+    fetchSpy.mockResolvedValueOnce(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": 'inline; filename="aborted.pdf"',
+        },
+      })
+    )
+    await apiDownloadBlob("/api/documents/7/download?inline=true", controller.signal)
+    expect(fetchSpy.mock.calls[3]?.[1]?.signal).toBe(controller.signal)
   })
 })
