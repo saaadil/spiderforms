@@ -746,6 +746,64 @@
         }
       }
     },
+    "/api/forms/{form_id}/status": {
+      "patch": {
+        "tags": [
+          "forms"
+        ],
+        "summary": "Update Form Status",
+        "description": "Close or reopen a published form for new student submissions.",
+        "operationId": "update_form_status_api_forms__form_id__status_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "form_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Form Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormStatusUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/student/forms": {
       "get": {
         "tags": [
@@ -1651,14 +1709,30 @@
     },
     "/health": {
       "get": {
+        "tags": [
+          "health"
+        ],
         "summary": "Health Check",
+        "description": "Read-only readiness probe verifying PostgreSQL connectivity and upload storage access.",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
               }
             }
           }
@@ -2303,6 +2377,10 @@
             "type": "boolean",
             "title": "Is Published"
           },
+          "is_closed": {
+            "type": "boolean",
+            "title": "Is Closed"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -2334,6 +2412,7 @@
           "target_departments",
           "target_years",
           "is_published",
+          "is_closed",
           "created_at",
           "nodes",
           "edges"
@@ -2393,6 +2472,19 @@
         ],
         "title": "FormFieldSchema"
       },
+      "FormStatusUpdateRequest": {
+        "properties": {
+          "is_closed": {
+            "type": "boolean",
+            "title": "Is Closed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_closed"
+        ],
+        "title": "FormStatusUpdateRequest"
+      },
       "FormSummaryResponse": {
         "properties": {
           "id": {
@@ -2450,6 +2542,10 @@
             "type": "boolean",
             "title": "Is Published"
           },
+          "is_closed": {
+            "type": "boolean",
+            "title": "Is Closed"
+          },
           "field_count": {
             "type": "integer",
             "title": "Field Count"
@@ -2469,6 +2565,7 @@
           "target_departments",
           "target_years",
           "is_published",
+          "is_closed",
           "field_count",
           "created_at"
         ],
@@ -2550,6 +2647,41 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status"
+          },
+          "database": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Database"
+          },
+          "storage": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Storage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "database",
+          "storage"
+        ],
+        "title": "HealthResponse"
       },
       "LoginRequest": {
         "properties": {

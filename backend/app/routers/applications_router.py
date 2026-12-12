@@ -492,6 +492,11 @@ def submit_student_form(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not eligible to submit this form",
         )
+    if form.is_closed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Form is closed for new submissions",
+        )
 
     fields_schema = form.fields_schema or []
     validated_answers = _validate_and_normalize_answers(answers_json, fields_schema)

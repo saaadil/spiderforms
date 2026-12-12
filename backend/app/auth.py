@@ -11,6 +11,15 @@ from app.models import User
 
 password_hasher = PasswordHash.recommended()
 bearer_scheme = HTTPBearer()
+MIN_JWT_SECRET_BYTES = 32
+
+
+def verify_jwt_secret() -> None:
+    """Fail fast if JWT_SECRET is weaker than the 32-byte RFC 7518 HS256 minimum."""
+    if len(settings.JWT_SECRET.strip().encode("utf-8")) < MIN_JWT_SECRET_BYTES:
+        raise RuntimeError(
+            f"JWT_SECRET must be at least {MIN_JWT_SECRET_BYTES} bytes (after stripping whitespace) for HS256"
+        )
 
 
 def hash_password(plain: str) -> str:
