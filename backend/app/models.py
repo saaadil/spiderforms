@@ -59,6 +59,9 @@ class Form(Base):
     target_departments: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     target_years: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_closed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     issued_by_office: Mapped[Office] = relationship("Office")
