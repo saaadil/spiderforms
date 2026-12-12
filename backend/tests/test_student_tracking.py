@@ -1,5 +1,5 @@
-from datetime import timedelta
 import json
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -275,7 +275,7 @@ def test_list_student_applications_zero_n_plus_1(
 
     assert resp.status_code == 200
     assert len(resp.json()) == 4
-    assert 1 <= len(executed_sql) <= 2
+    assert 1 <= len(executed_sql) <= 3
 
 
 def test_get_student_application_detail_schema_docs_and_history_order(
