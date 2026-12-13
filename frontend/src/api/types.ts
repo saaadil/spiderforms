@@ -43,6 +43,7 @@ export type UserRole = NonNullable<
   NonNullable<paths["/api/admin/users"]["get"]["parameters"]["query"]>["role"]
 >
 export type OfficeType = CreateOfficeRequest["office_type"]
+export type FormFieldType = FormFieldSchema["type"]
 export type ApplicationStatus = ApplicationSummaryResponse["status"]
 export type ApplicationHistoryAction = ApplicationHistoryResponse["action"]
 export type OfficeActionType = OfficeActionRequest["action"]
