@@ -50,9 +50,9 @@ const OfficeFormEditorPage = lazy(() =>
     default: m.OfficeFormEditorPage,
   }))
 )
-const OfficeWorkflowPlaceholderPage = lazy(() =>
-  import("@/pages/office/OfficeWorkflowPlaceholderPage").then((m) => ({
-    default: m.OfficeWorkflowPlaceholderPage,
+const OfficeWorkflowEditorPage = lazy(() =>
+  import("@/pages/office/OfficeWorkflowEditorPage").then((m) => ({
+    default: m.OfficeWorkflowEditorPage,
   }))
 )
 
@@ -161,7 +161,7 @@ export function AppRoutes() {
               path="/office/forms/:formId/workflow"
               element={
                 <PageLoader>
-                  <OfficeWorkflowPlaceholderPage />
+                  <OfficeWorkflowEditorPage />
                 </PageLoader>
               }
             />
