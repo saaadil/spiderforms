@@ -54,6 +54,25 @@ if (typeof URL.revokeObjectURL !== "function") {
   })
 }
 
+if (typeof globalThis.DOMMatrixReadOnly === "undefined") {
+  globalThis.DOMMatrixReadOnly = class DOMMatrixReadOnly {
+    a = 1
+    b = 0
+    c = 0
+    d = 1
+    e = 0
+    f = 0
+    m11 = 1
+    m12 = 0
+    m21 = 0
+    m22 = 1
+    m41 = 0
+    m42 = 0
+    is2D = true
+    isIdentity = true
+  } as unknown as typeof globalThis.DOMMatrixReadOnly
+}
+
 afterEach(() => {
   cleanup()
 })

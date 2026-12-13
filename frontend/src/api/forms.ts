@@ -6,6 +6,7 @@ import type {
   FormSummaryResponse,
   FormUpsertRequest,
   OfficeDropdownResponse,
+  WorkflowSaveRequest,
 } from "./types"
 
 export type ListFormsParams = NonNullable<
@@ -93,6 +94,18 @@ export async function updateFormStatus(
 ): Promise<FormDetailResponse> {
   return unwrap(
     await apiClient.PATCH("/api/forms/{form_id}/status", {
+      params: { path: { form_id: formId } },
+      body,
+    })
+  )
+}
+
+export async function saveFormWorkflow(
+  formId: number,
+  body: WorkflowSaveRequest
+): Promise<FormDetailResponse> {
+  return unwrap(
+    await apiClient.PUT("/api/forms/{form_id}/workflow", {
       params: { path: { form_id: formId } },
       body,
     })
