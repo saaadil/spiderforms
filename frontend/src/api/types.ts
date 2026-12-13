@@ -44,6 +44,8 @@ export type UserRole = NonNullable<
 >
 export type OfficeType = CreateOfficeRequest["office_type"]
 export type FormFieldType = FormFieldSchema["type"]
+export type WorkflowNodeType = WorkflowNodeInput["node_type"]
+export type WorkflowConditionOp = WorkflowConditionSchema["op"]
 export type ApplicationStatus = ApplicationSummaryResponse["status"]
 export type ApplicationHistoryAction = ApplicationHistoryResponse["action"]
 export type OfficeActionType = OfficeActionRequest["action"]
