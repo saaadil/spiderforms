@@ -788,7 +788,7 @@ def test_admin_stats_deltas_query_bound_and_rbac(
     for non_admin in (s1_headers, active_office_headers):
         assert client.get("/api/admin/stats", headers=non_admin).status_code == 403
 
-    # Verify stats deltas and O(1) query bound (<= 6 SQL statements)
+    # Verify stats deltas and O(1) query bound (<= 13 SQL statements)
     conn, executed_sql, on_sql = _capture_sql(db_session)
     event.listen(conn, "before_cursor_execute", on_sql)
     try:
@@ -797,7 +797,8 @@ def test_admin_stats_deltas_query_bound_and_rbac(
         event.remove(conn, "before_cursor_execute", on_sql)
 
     assert r_after.status_code == 200
-    assert 1 <= len(executed_sql) <= 6, f"Expected <= 6 SQL queries, got {len(executed_sql)}"
+    assert 1 <= len(executed_sql) <= 13, f"Expected <= 13 SQL queries, got {len(executed_sql)}"
+    assert r_after.headers.get("cache-control") == "no-store"
 
     after = r_after.json()
     assert after["total_offices"] == baseline["total_offices"] + 2
@@ -806,6 +807,7 @@ def test_admin_stats_deltas_query_bound_and_rbac(
     assert after["total_forms"] == baseline["total_forms"] + 2
     assert after["published_forms"] == baseline["published_forms"] + 1
     assert after["total_applications"] == baseline["total_applications"] + 4
+    assert after["completed_applications"] == baseline["completed_applications"] + 2
 
     assert set(after["applications_by_status"].keys()) == STATUS_KEYS
     for key in STATUS_KEYS:

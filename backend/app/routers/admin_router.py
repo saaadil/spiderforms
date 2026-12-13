@@ -1,4 +1,5 @@
-from typing import Literal
+from datetime import datetime, timedelta, timezone
+from typing import Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
@@ -7,18 +8,25 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password, require_roles
 from app.database import get_db
-from app.models import Application, Form, Office, User, WorkflowNode
+from app.models import Application, ApplicationHistory, Form, Office, User, WorkflowNode
 from app.schemas import (
     AdminResetPasswordRequest,
     AdminStatsResponse,
+    ApplicationTrendPoint,
     CreateOfficeRequest,
+    FormCompletionStat,
+    OfficeApplicationStat,
     OfficeStatusUpdateRequest,
+    OfficeType,
     OfficeUserResponse,
     OfficeWithUserResponse,
     UserResponse,
     UserStatusUpdateRequest,
     build_ilike_pattern,
 )
+
+FINALIZED_STATUSES = ("APPROVED", "REJECTED")
+OFFICE_REVIEW_ACTIONS = ("APPROVED", "REJECTED", "CORRECTION_REQUESTED")
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -181,16 +189,19 @@ def update_office_status(
 
 @router.get("/stats", response_model=AdminStatsResponse)
 def get_admin_stats(
+    response: Response,
+    days: int = Query(default=30, ge=7, le=365),
     _admin: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ):
-    """Return operational counts across offices, students, forms, and applications using SQL aggregates."""
-    total_offices, active_offices = db.execute(
-        select(
-            func.count(Office.id),
-            func.count(Office.id).filter(Office.is_active.is_(True)),
-        )
-    ).one()
+    """Return operational KPIs, form completions, office workloads, and daily UTC trends."""
+    response.headers["Cache-Control"] = "no-store"
+
+    office_rows = db.execute(
+        select(Office.id, Office.name, Office.office_type, Office.is_active)
+    ).all()
+    total_offices = len(office_rows)
+    active_offices = sum(1 for row in office_rows if row.is_active)
 
     total_students = (
         db.scalar(select(func.count(User.id)).where(User.role == "STUDENT")) or 0
@@ -221,14 +232,157 @@ def get_admin_stats(
         applications_by_status[app_status] = count_int
         total_applications += count_int
 
+    completed_applications = (
+        applications_by_status["APPROVED"] + applications_by_status["REJECTED"]
+    )
+
+    avg_hours_raw = db.scalar(
+        select(
+            func.avg(
+                func.extract("epoch", Application.completed_at - Application.submitted_at)
+                / 3600.0
+            )
+        ).where(
+            Application.status.in_(FINALIZED_STATUSES),
+            Application.completed_at.is_not(None),
+            Application.completed_at >= Application.submitted_at,
+        )
+    )
+    avg_processing_time_hours = (
+        round(float(avg_hours_raw), 4) if avg_hours_raw is not None else None
+    )
+
+    completed_count_expr = func.count(Application.id)
+    completed_form_rows = db.execute(
+        select(
+            Form.id,
+            Form.title,
+            completed_count_expr.label("completed_count"),
+            func.count(Application.id)
+            .filter(Application.status == "APPROVED")
+            .label("approved_count"),
+            func.count(Application.id)
+            .filter(Application.status == "REJECTED")
+            .label("rejected_count"),
+        )
+        .join(Form, Application.form_id == Form.id)
+        .where(Application.status.in_(FINALIZED_STATUSES))
+        .group_by(Form.id, Form.title)
+        .order_by(completed_count_expr.desc(), Form.title.asc())
+    ).all()
+    completed_by_form = [
+        FormCompletionStat(
+            form_id=int(row.id),
+            form_title=row.title,
+            completed_count=int(row.completed_count),
+            approved_count=int(row.approved_count),
+            rejected_count=int(row.rejected_count),
+        )
+        for row in completed_form_rows
+    ]
+
+    issued_rows = db.execute(
+        select(Form.issued_by_office_id, func.count(Application.id))
+        .join(Form, Application.form_id == Form.id)
+        .group_by(Form.issued_by_office_id)
+    ).all()
+    issued_by_office = {int(office_id): int(cnt) for office_id, cnt in issued_rows}
+
+    pending_rows = db.execute(
+        select(WorkflowNode.office_id, func.count(Application.id))
+        .join(WorkflowNode, Application.current_node_id == WorkflowNode.id)
+        .where(
+            Application.status == "IN_PROGRESS",
+            WorkflowNode.office_id.is_not(None),
+        )
+        .group_by(WorkflowNode.office_id)
+    ).all()
+    pending_by_office = {
+        int(office_id): int(cnt)
+        for office_id, cnt in pending_rows
+        if office_id is not None
+    }
+
+    actions_rows = db.execute(
+        select(ApplicationHistory.stage_office_id, func.count(ApplicationHistory.id))
+        .where(
+            ApplicationHistory.stage_office_id.is_not(None),
+            ApplicationHistory.action.in_(OFFICE_REVIEW_ACTIONS),
+        )
+        .group_by(ApplicationHistory.stage_office_id)
+    ).all()
+    actions_by_office = {
+        int(office_id): int(cnt)
+        for office_id, cnt in actions_rows
+        if office_id is not None
+    }
+
+    office_stats = [
+        OfficeApplicationStat(
+            office_id=int(row.id),
+            office_name=row.name,
+            office_type=cast(OfficeType, row.office_type),
+            issued_applications=issued_by_office.get(int(row.id), 0),
+            pending_inbox=pending_by_office.get(int(row.id), 0),
+            actions_taken=actions_by_office.get(int(row.id), 0),
+        )
+        for row in office_rows
+    ]
+    office_stats.sort(
+        key=lambda item: (
+            -(item.issued_applications + item.pending_inbox + item.actions_taken),
+            item.office_name,
+        )
+    )
+
+    today_utc = datetime.now(timezone.utc).date()
+    start_date = today_utc - timedelta(days=days - 1)
+    window_start = datetime(
+        start_date.year, start_date.month, start_date.day, tzinfo=timezone.utc
+    )
+
+    submitted_day = func.date(func.timezone("UTC", Application.submitted_at))
+    submitted_trend_rows = db.execute(
+        select(submitted_day.label("day"), func.count(Application.id))
+        .where(Application.submitted_at >= window_start)
+        .group_by(submitted_day)
+    ).all()
+    submitted_by_day = {row.day: int(row[1]) for row in submitted_trend_rows}
+
+    completed_day = func.date(func.timezone("UTC", Application.completed_at))
+    completed_trend_rows = db.execute(
+        select(completed_day.label("day"), func.count(Application.id))
+        .where(
+            Application.completed_at.is_not(None),
+            Application.completed_at >= window_start,
+            Application.status.in_(FINALIZED_STATUSES),
+        )
+        .group_by(completed_day)
+    ).all()
+    completed_by_day = {row.day: int(row[1]) for row in completed_trend_rows}
+
+    trends = [
+        ApplicationTrendPoint(
+            date=day.isoformat(),
+            submitted=submitted_by_day.get(day, 0),
+            completed=completed_by_day.get(day, 0),
+        )
+        for day in (start_date + timedelta(days=offset) for offset in range(days))
+    ]
+
     return AdminStatsResponse(
-        total_offices=int(total_offices or 0),
-        active_offices=int(active_offices or 0),
+        total_offices=total_offices,
+        active_offices=active_offices,
         total_students=int(total_students),
         total_forms=int(total_forms or 0),
         published_forms=int(published_forms or 0),
         total_applications=total_applications,
         applications_by_status=applications_by_status,
+        completed_applications=completed_applications,
+        avg_processing_time_hours=avg_processing_time_hours,
+        completed_by_form=completed_by_form,
+        office_stats=office_stats,
+        trends=trends,
     )
 
 

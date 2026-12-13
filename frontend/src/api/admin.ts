@@ -44,9 +44,15 @@ function compactQuery<T extends Record<string, unknown>>(
 }
 
 export async function getAdminStats(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  days?: number
 ): Promise<AdminStatsResponse> {
-  return unwrap(await apiClient.GET("/api/admin/stats", { signal }))
+  return unwrap(
+    await apiClient.GET("/api/admin/stats", {
+      params: { query: days ? { days } : undefined },
+      signal,
+    })
+  )
 }
 
 export async function listAdminOffices(

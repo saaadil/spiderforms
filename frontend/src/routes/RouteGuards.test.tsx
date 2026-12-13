@@ -101,7 +101,7 @@ describe("RouteGuards and LoginPage", () => {
       setStoredToken("valid-token")
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
         const req = input as Request
-        if (req.url.endsWith("/api/admin/stats")) {
+        if (new URL(req.url).pathname === "/api/admin/stats") {
           return jsonResponse(
             {
               total_offices: 0,
@@ -111,6 +111,11 @@ describe("RouteGuards and LoginPage", () => {
               published_forms: 0,
               total_applications: 0,
               applications_by_status: {},
+              completed_applications: 0,
+              avg_processing_time_hours: null,
+              completed_by_form: [],
+              office_stats: [],
+              trends: [],
             },
             200
           )
@@ -135,7 +140,7 @@ describe("RouteGuards and LoginPage", () => {
       setStoredToken("valid-token")
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
         const req = input as Request
-        if (req.url.endsWith("/api/admin/stats")) {
+        if (new URL(req.url).pathname === "/api/admin/stats") {
           return jsonResponse(
             {
               total_offices: 0,
@@ -145,6 +150,11 @@ describe("RouteGuards and LoginPage", () => {
               published_forms: 0,
               total_applications: 0,
               applications_by_status: {},
+              completed_applications: 0,
+              avg_processing_time_hours: null,
+              completed_by_form: [],
+              office_stats: [],
+              trends: [],
             },
             200
           )
