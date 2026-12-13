@@ -84,7 +84,9 @@ class WorkflowNode(Base):
     office_id: Mapped[int | None] = mapped_column(
         ForeignKey("offices.id"), nullable=True, index=True
     )
-    node_type: Mapped[str] = mapped_column(String(20), nullable=False)  # START | OFFICE | END
+    node_type: Mapped[str] = mapped_column(
+        String(30), nullable=False
+    )  # START | OFFICE | STUDENT_DEPARTMENT | END
     pos_x: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     pos_y: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
@@ -124,6 +126,9 @@ class Application(Base):
     current_node_id: Mapped[int | None] = mapped_column(
         ForeignKey("workflow_nodes.id"), nullable=True, index=True
     )
+    current_office_id: Mapped[int | None] = mapped_column(
+        ForeignKey("offices.id"), nullable=True, index=True
+    )
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
@@ -132,6 +137,9 @@ class Application(Base):
     form: Mapped[Form] = relationship("Form")
     student: Mapped[User] = relationship("User")
     current_node: Mapped[WorkflowNode | None] = relationship("WorkflowNode")
+    current_office: Mapped[Office | None] = relationship(
+        "Office", foreign_keys=[current_office_id]
+    )
     documents: Mapped[list["Document"]] = relationship(
         "Document", back_populates="application", cascade="all, delete-orphan"
     )

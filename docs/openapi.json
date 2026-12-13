@@ -3661,6 +3661,33 @@
         ],
         "title": "ValidationError"
       },
+      "WorkflowCompoundConditionSchema": {
+        "properties": {
+          "logic": {
+            "type": "string",
+            "enum": [
+              "AND",
+              "OR"
+            ],
+            "title": "Logic"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowConditionSchema"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Rules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "logic",
+          "rules"
+        ],
+        "title": "WorkflowCompoundConditionSchema"
+      },
       "WorkflowConditionSchema": {
         "properties": {
           "field": {
@@ -3752,9 +3779,13 @@
                 "$ref": "#/components/schemas/WorkflowConditionSchema"
               },
               {
+                "$ref": "#/components/schemas/WorkflowCompoundConditionSchema"
+              },
+              {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Condition"
           }
         },
         "type": "object",
@@ -3817,6 +3848,7 @@
             "enum": [
               "START",
               "OFFICE",
+              "STUDENT_DEPARTMENT",
               "END"
             ],
             "title": "Node Type"
@@ -3880,6 +3912,12 @@
           },
           "node_type": {
             "type": "string",
+            "enum": [
+              "START",
+              "OFFICE",
+              "STUDENT_DEPARTMENT",
+              "END"
+            ],
             "title": "Node Type"
           },
           "pos_x": {

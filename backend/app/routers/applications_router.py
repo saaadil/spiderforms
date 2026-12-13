@@ -308,9 +308,43 @@ def _office_can_view_application(app_obj: Application, office_id: int) -> bool:
     """Check whether an office is the issuer, current stage, or past stage actor."""
     if app_obj.form.issued_by_office_id == office_id:
         return True
-    if app_obj.current_node is not None and app_obj.current_node.office_id == office_id:
+    if app_obj.current_office_id == office_id:
         return True
     return any(entry.stage_office_id == office_id for entry in app_obj.history)
+
+
+def _resolve_stage_office_id(db: Session, node: WorkflowNode, student: User) -> int:
+    """Resolve the target Office.id for static OFFICE or dynamic STUDENT_DEPARTMENT nodes."""
+    if node.node_type == "OFFICE":
+        if node.office_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Workflow stage is missing an assigned office",
+            )
+        return node.office_id
+    if node.node_type == "STUDENT_DEPARTMENT":
+        if student.department_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Student department is missing or inactive for dynamic routing",
+            )
+        active_dept_id = db.scalar(
+            select(Office.id).where(
+                Office.id == student.department_id,
+                Office.office_type == "DEPARTMENT",
+                Office.is_active.is_(True),
+            )
+        )
+        if active_dept_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Student department is missing or inactive for dynamic routing",
+            )
+        return student.department_id
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Invalid workflow target node",
+    )
 
 
 def _build_routing_context(answers: dict, student: User) -> dict:
@@ -373,7 +407,7 @@ def _summary_load_options():
     return (
         joinedload(Application.form),
         joinedload(Application.student),
-        joinedload(Application.current_node).joinedload(WorkflowNode.office),
+        joinedload(Application.current_office),
     )
 
 
@@ -395,8 +429,7 @@ def _load_application_detail(db: Session, application_id: int) -> Application | 
 
 
 def _build_summary_kwargs(app_obj: Application) -> dict:
-    current_node = app_obj.current_node
-    current_office = current_node.office if current_node is not None else None
+    current_office = app_obj.current_office
     return {
         "id": app_obj.id,
         "form_id": app_obj.form_id,
@@ -406,7 +439,7 @@ def _build_summary_kwargs(app_obj: Application) -> dict:
         "student_name": app_obj.student.full_name,
         "status": app_obj.status,
         "current_node_id": app_obj.current_node_id,
-        "current_office_id": current_office.id if current_office is not None else None,
+        "current_office_id": app_obj.current_office_id,
         "current_office_name": (
             current_office.name if current_office is not None else None
         ),
@@ -527,8 +560,10 @@ def submit_student_form(
     if next_node.node_type == "END":
         app_status = "APPROVED"
         current_node_id = None
+        current_office_id = None
         completed_at = now
-    elif next_node.node_type == "OFFICE":
+    elif next_node.node_type in ("OFFICE", "STUDENT_DEPARTMENT"):
+        current_office_id = _resolve_stage_office_id(db, next_node, current_user)
         app_status = "IN_PROGRESS"
         current_node_id = next_node.id
         completed_at = None
@@ -546,6 +581,7 @@ def submit_student_form(
             answers=validated_answers,
             status=app_status,
             current_node_id=current_node_id,
+            current_office_id=current_office_id,
             submitted_at=now,
             completed_at=completed_at,
         )
@@ -806,7 +842,7 @@ def list_office_inbox(
         db,
         response,
         Application.status == "IN_PROGRESS",
-        Application.current_node.has(WorkflowNode.office_id == office_id),
+        Application.current_office_id == office_id,
         order_by=(Application.submitted_at.asc(), Application.id.asc()),
         form_id=form_id,
         limit=limit,
@@ -835,7 +871,7 @@ def list_office_applications(
         response,
         or_(
             Application.form.has(Form.issued_by_office_id == office_id),
-            Application.current_node.has(WorkflowNode.office_id == office_id),
+            Application.current_office_id == office_id,
             Application.history.any(ApplicationHistory.stage_office_id == office_id),
         ),
         order_by=(Application.submitted_at.desc(), Application.id.desc()),
@@ -895,20 +931,14 @@ def act_on_office_application(
             detail="Application not found",
         )
 
-    current_node = (
-        db.get(WorkflowNode, app_obj.current_node_id)
-        if app_obj.current_node_id is not None
-        else None
-    )
-
     if app_obj.status == "IN_PROGRESS":
-        if current_node is None or current_node.office_id != office_id:
+        if app_obj.current_office_id != office_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This application is not currently assigned to your office",
             )
     elif app_obj.status == "CORRECTION_REQUIRED":
-        if current_node is not None and current_node.office_id == office_id:
+        if app_obj.current_office_id == office_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Application is currently awaiting student correction",
@@ -950,6 +980,11 @@ def act_on_office_application(
 
     now = utcnow()
     if payload.action == "APPROVE":
+        if app_obj.current_node_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Application has no assigned workflow node",
+            )
         student = db.get(User, app_obj.student_id)
         if student is None:
             raise HTTPException(
@@ -958,15 +993,18 @@ def act_on_office_application(
             )
         routing_context = _build_routing_context(app_obj.answers or {}, student)
         next_node = _resolve_next_workflow_node(
-            db, app_obj.form_id, current_node.id, routing_context
+            db, app_obj.form_id, app_obj.current_node_id, routing_context
         )
         if next_node.node_type == "END":
             app_obj.status = "APPROVED"
             app_obj.current_node_id = None
+            app_obj.current_office_id = None
             app_obj.completed_at = now
-        elif next_node.node_type == "OFFICE":
+        elif next_node.node_type in ("OFFICE", "STUDENT_DEPARTMENT"):
+            target_office_id = _resolve_stage_office_id(db, next_node, student)
             app_obj.status = "IN_PROGRESS"
             app_obj.current_node_id = next_node.id
+            app_obj.current_office_id = target_office_id
             app_obj.completed_at = None
         else:
             raise HTTPException(
@@ -977,6 +1015,7 @@ def act_on_office_application(
     elif payload.action == "REJECT":
         app_obj.status = "REJECTED"
         app_obj.current_node_id = None
+        app_obj.current_office_id = None
         app_obj.completed_at = now
         history_action = "REJECTED"
     else:
@@ -1056,7 +1095,7 @@ def download_document(
         load_options.extend(
             [
                 joinedload(Document.application).joinedload(Application.form),
-                joinedload(Document.application).joinedload(Application.current_node),
+                joinedload(Document.application).joinedload(Application.current_office),
                 joinedload(Document.application).selectinload(Application.history),
             ]
         )
@@ -1141,10 +1180,7 @@ def list_admin_applications(
                     Form.id == Application.form_id,
                     Form.issued_by_office_id == office_id,
                 ),
-                exists().where(
-                    WorkflowNode.id == Application.current_node_id,
-                    WorkflowNode.office_id == office_id,
-                ),
+                Application.current_office_id == office_id,
                 exists().where(
                     ApplicationHistory.application_id == Application.id,
                     ApplicationHistory.stage_office_id == office_id,

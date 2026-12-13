@@ -35,13 +35,42 @@ export type WorkflowConditionDraft = {
   rawValue?: string
 }
 
+export type CompoundConditionLogic = "AND" | "OR"
+
+export type WorkflowCompoundConditionDraft = {
+  logic: CompoundConditionLogic
+  rules: WorkflowConditionDraft[]
+}
+
+export type WorkflowEdgeConditionDraft =
+  | WorkflowConditionDraft
+  | WorkflowCompoundConditionDraft
+
 export type WorkflowEdgeData = {
   priority: number
-  condition: WorkflowConditionDraft | null
+  condition: WorkflowEdgeConditionDraft | null
   hasError?: boolean
 }
 
 export type WorkflowFlowEdge = Edge<WorkflowEdgeData>
+
+export function isCompoundConditionDraft(
+  condition: WorkflowEdgeConditionDraft
+): condition is WorkflowCompoundConditionDraft {
+  return "rules" in condition
+}
+
+export function getConditionRules(
+  condition: WorkflowEdgeConditionDraft | null
+): { logic: CompoundConditionLogic; rules: WorkflowConditionDraft[] } {
+  if (!condition) {
+    return { logic: "AND", rules: [] }
+  }
+  if (isCompoundConditionDraft(condition)) {
+    return { logic: condition.logic, rules: condition.rules }
+  }
+  return { logic: "AND", rules: [condition] }
+}
 
 export type ConditionValueKind =
   | "student_year"
@@ -172,25 +201,32 @@ export function getConditionFieldOptions(
   return [...RESERVED_CONTEXT_FIELDS, ...formOptions]
 }
 
+function formatLeafRuleSummary(rule: WorkflowConditionDraft): string {
+  const formattedValue = Array.isArray(rule.value)
+    ? `[${rule.value.join(", ")}]`
+    : String(rule.value)
+  return `${rule.field} ${rule.op} ${formattedValue}`
+}
+
 export function formatEdgeLabel(
   priority: number,
-  condition: WorkflowConditionDraft | null
+  condition: WorkflowEdgeConditionDraft | null
 ): string {
   if (!condition) {
     return "Fallback"
   }
-  const formattedValue = Array.isArray(condition.value)
-    ? `[${condition.value.join(", ")}]`
-    : String(condition.value)
-  return `P${priority}: ${condition.field} ${condition.op} ${formattedValue}`
+  if (isCompoundConditionDraft(condition)) {
+    if (condition.rules.length === 0) {
+      return `P${priority}: (No rules)`
+    }
+    return `P${priority}: ${condition.rules.map(formatLeafRuleSummary).join(` ${condition.logic} `)}`
+  }
+  return `P${priority}: ${formatLeafRuleSummary(condition)}`
 }
 
-function normalizeHydratedCondition(
-  raw: Record<string, unknown> | null
-): WorkflowConditionDraft | null {
-  if (!raw || typeof raw !== "object") {
-    return null
-  }
+function normalizeLeafCondition(
+  raw: Record<string, unknown>
+): WorkflowConditionDraft {
   const field = typeof raw.field === "string" ? raw.field : ""
   const op = (
     typeof raw.op === "string" ? raw.op : "=="
@@ -210,9 +246,36 @@ function normalizeHydratedCondition(
   }
 }
 
+function normalizeHydratedCondition(
+  raw: Record<string, unknown> | null
+): WorkflowEdgeConditionDraft | null {
+  if (!raw || typeof raw !== "object") {
+    return null
+  }
+  if ("rules" in raw && Array.isArray(raw.rules)) {
+    const logic: CompoundConditionLogic = raw.logic === "OR" ? "OR" : "AND"
+    const normalizedRules = raw.rules
+      .filter((item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === "object")
+      )
+      .map(normalizeLeafCondition)
+    if (normalizedRules.length === 0) {
+      return null
+    }
+    return {
+      logic,
+      rules: normalizedRules,
+    }
+  }
+  return normalizeLeafCondition(raw)
+}
+
 export function getNodeDisplayLabel(node: WorkflowFlowNode): string {
   if (node.data.nodeType === "START") return "START"
   if (node.data.nodeType === "END") return "END"
+  if (node.data.nodeType === "STUDENT_DEPARTMENT") {
+    return "Student's Department (Dynamic)"
+  }
   return (
     node.data.officeName ??
     (node.data.officeId !== null
@@ -269,14 +332,14 @@ export function hydrateWorkflowGraph(
       node.office_id !== null ? activeOfficeMap.get(node.office_id) : undefined
     const hasInactiveOffice =
       nodeType === "OFFICE" &&
-      (node.office_id === null ||
-        (officesLoaded && !activeOffice))
+      (node.office_id === null || (officesLoaded && !activeOffice))
 
     return {
       id: `node_${node.id}`,
       type: nodeType,
       position: { x: node.pos_x, y: node.pos_y },
-      deletable: nodeType === "OFFICE",
+      deletable:
+        nodeType === "OFFICE" || nodeType === "STUDENT_DEPARTMENT",
       data: {
         nodeType,
         officeId: nodeType === "OFFICE" ? node.office_id : null,
@@ -286,7 +349,8 @@ export function hydrateWorkflowGraph(
               node.office_name ??
               (node.office_id !== null ? `Office #${node.office_id}` : null))
             : null,
-        officeType: activeOffice?.office_type ?? null,
+        officeType:
+          nodeType === "OFFICE" ? (activeOffice?.office_type ?? null) : null,
         hasInactiveOffice,
       },
     }
@@ -311,6 +375,16 @@ export function hydrateWorkflowGraph(
   return { nodes, edges }
 }
 
+function serializeLeafCondition(
+  cond: WorkflowConditionDraft
+): WorkflowConditionSchema {
+  return {
+    field: cond.field.trim(),
+    op: cond.op,
+    value: cond.value,
+  }
+}
+
 export function serializeWorkflowGraph(
   nodes: readonly WorkflowFlowNode[],
   edges: readonly WorkflowFlowEdge[]
@@ -329,23 +403,162 @@ export function serializeWorkflowGraph(
   const serializedEdges: WorkflowEdgeInput[] = edges.map((edge) => {
     const cond = edge.data?.condition ?? null
     const rawPriority = edge.data?.priority ?? 0
+
+    let serializedCondition: WorkflowEdgeInput["condition"] = null
+    if (cond) {
+      if (isCompoundConditionDraft(cond)) {
+        if (cond.rules.length === 1) {
+          serializedCondition = serializeLeafCondition(cond.rules[0]!)
+        } else {
+          serializedCondition = {
+            logic: cond.logic,
+            rules: cond.rules.map(serializeLeafCondition),
+          }
+        }
+      } else {
+        serializedCondition = serializeLeafCondition(cond)
+      }
+    }
+
     return {
       source_client_id: edge.source,
       target_client_id: edge.target,
       priority: cond ? (Number.isInteger(rawPriority) ? rawPriority : 0) : 0,
-      condition: cond
-        ? {
-            field: cond.field.trim(),
-            op: cond.op,
-            value: cond.value,
-          }
-        : null,
+      condition: serializedCondition,
     }
   })
 
   return {
     nodes: serializedNodes,
     edges: serializedEdges,
+  }
+}
+
+function validateLeafRule(
+  rule: WorkflowConditionDraft,
+  edgeId: string,
+  reservedMap: ReadonlyMap<string, ConditionFieldOption>,
+  schemaFieldMap: ReadonlyMap<string, FormFieldSchema>,
+  issues: WorkflowValidationIssue[]
+): void {
+  const fieldId = rule.field.trim()
+  if (!fieldId) {
+    issues.push({
+      message: "Conditional transition must specify a field.",
+      edgeId,
+    })
+    return
+  }
+
+  const reserved = reservedMap.get(fieldId)
+  const schemaField = schemaFieldMap.get(fieldId)
+
+  let fieldType: FormFieldType
+  let selectOptions: Set<string> | null = null
+
+  if (reserved) {
+    fieldType = reserved.fieldType
+  } else if (schemaField) {
+    fieldType = schemaField.type
+    if (schemaField.type === "select" && schemaField.options) {
+      selectOptions = new Set(schemaField.options)
+    }
+  } else {
+    issues.push({
+      message: `Condition references unknown field "${fieldId}".`,
+      edgeId,
+    })
+    return
+  }
+
+  if (fieldType === "file") {
+    issues.push({
+      message: `Workflow conditions cannot branch on file field "${fieldId}".`,
+      edgeId,
+    })
+    return
+  }
+
+  const allowedOps = getAllowedOpsForField(fieldType)
+  if (!allowedOps.includes(rule.op)) {
+    issues.push({
+      message: `Operator "${rule.op}" is not supported for ${fieldType} field "${fieldId}".`,
+      edgeId,
+    })
+    return
+  }
+
+  const isListOp = rule.op === "in" || rule.op === "not_in"
+  if (isListOp) {
+    if (!Array.isArray(rule.value) || rule.value.length === 0) {
+      issues.push({
+        message: `Operator "${rule.op}" on "${fieldId}" requires at least 1 value.`,
+        edgeId,
+      })
+      return
+    }
+    if (rule.value.length > 50) {
+      issues.push({
+        message: `Operator "${rule.op}" on "${fieldId}" cannot exceed 50 items.`,
+        edgeId,
+      })
+      return
+    }
+  } else if (Array.isArray(rule.value)) {
+    issues.push({
+      message: `Operator "${rule.op}" on "${fieldId}" requires a single value.`,
+      edgeId,
+    })
+    return
+  }
+
+  const values = Array.isArray(rule.value) ? rule.value : [rule.value]
+
+  if (fieldType === "number") {
+    const validNumbers = values.every(
+      (v) => typeof v === "number" && Number.isFinite(v)
+    )
+    if (!validNumbers) {
+      issues.push({
+        message: `Condition on numeric field "${fieldId}" requires finite numeric value(s).`,
+        edgeId,
+      })
+    }
+  } else if (fieldType === "checkbox") {
+    if (!values.every((v) => typeof v === "boolean")) {
+      issues.push({
+        message: `Condition on checkbox field "${fieldId}" requires a boolean (true/false) value.`,
+        edgeId,
+      })
+    }
+  } else if (fieldType === "select") {
+    const validStrings = values.every(
+      (v) => typeof v === "string" && v.length > 0 && v.length <= 200
+    )
+    if (!validStrings) {
+      issues.push({
+        message: `Condition on select field "${fieldId}" requires valid option string(s).`,
+        edgeId,
+      })
+    } else if (
+      selectOptions !== null &&
+      !values.every((v) => selectOptions.has(v as string))
+    ) {
+      issues.push({
+        message: `Condition value for select field "${fieldId}" must match defined options.`,
+        edgeId,
+      })
+    }
+  } else {
+    const validText = values.every(
+      (v) => typeof v === "string" && v.length <= 200
+    )
+    if (!validText) {
+      issues.push({
+        message: `Condition value on "${fieldId}" must be a string up to 200 characters.`,
+        edgeId,
+      })
+    }
   }
 }
 
@@ -359,7 +572,10 @@ export function validateWorkflowGraph(
 
   const startNodes = nodes.filter((n) => n.data.nodeType === "START")
   const endNodes = nodes.filter((n) => n.data.nodeType === "END")
-  const officeNodes = nodes.filter((n) => n.data.nodeType === "OFFICE")
+  const stageNodes = nodes.filter(
+    (n) =>
+      n.data.nodeType === "OFFICE" || n.data.nodeType === "STUDENT_DEPARTMENT"
+  )
 
   if (startNodes.length !== 1) {
     issues.push({
@@ -371,9 +587,10 @@ export function validateWorkflowGraph(
       message: `Workflow must contain exactly 1 END node (found ${endNodes.length}).`,
     })
   }
-  if (officeNodes.length === 0) {
+  if (stageNodes.length === 0) {
     issues.push({
-      message: "Workflow must include at least 1 Office approval stage.",
+      message:
+        "Workflow must include at least 1 Office or Student Department approval stage.",
     })
   }
   if (nodes.length < 3 || nodes.length > 50) {
@@ -416,6 +633,11 @@ export function validateWorkflowGraph(
           nodeId: node.id,
         })
       }
+    } else if (node.data.officeId !== null) {
+      issues.push({
+        message: `${node.data.nodeType} stage "${getNodeDisplayLabel(node)}" cannot specify a fixed office.`,
+        nodeId: node.id,
+      })
     }
   }
 
@@ -580,7 +802,7 @@ export function validateWorkflowGraph(
     }
   }
 
-  // Schema & type checks for edge conditions
+  // Schema & type checks for edge conditions (single & compound)
   const schemaFieldMap = new Map<string, FormFieldSchema>(
     fieldsSchema.map((f) => [f.id, f])
   )
@@ -592,128 +814,34 @@ export function validateWorkflowGraph(
     const cond = edge.data?.condition ?? null
     if (!cond) continue
 
-    const fieldId = cond.field.trim()
-    if (!fieldId) {
-      issues.push({
-        message: "Conditional transition must specify a field.",
-        edgeId: edge.id,
-      })
-      continue
-    }
-
-    const reserved = reservedMap.get(fieldId)
-    const schemaField = schemaFieldMap.get(fieldId)
-
-    let fieldType: FormFieldType
-    let selectOptions: Set<string> | null = null
-
-    if (reserved) {
-      fieldType = reserved.fieldType
-    } else if (schemaField) {
-      fieldType = schemaField.type
-      if (schemaField.type === "select" && schemaField.options) {
-        selectOptions = new Set(schemaField.options)
-      }
-    } else {
-      issues.push({
-        message: `Condition references unknown field "${fieldId}".`,
-        edgeId: edge.id,
-      })
-      continue
-    }
-
-    if (fieldType === "file") {
-      issues.push({
-        message: `Workflow conditions cannot branch on file field "${fieldId}".`,
-        edgeId: edge.id,
-      })
-      continue
-    }
-
-    const allowedOps = getAllowedOpsForField(fieldType)
-    if (!allowedOps.includes(cond.op)) {
-      issues.push({
-        message: `Operator "${cond.op}" is not supported for ${fieldType} field "${fieldId}".`,
-        edgeId: edge.id,
-      })
-      continue
-    }
-
-    const isListOp = cond.op === "in" || cond.op === "not_in"
-    if (isListOp) {
-      if (!Array.isArray(cond.value) || cond.value.length === 0) {
+    if (isCompoundConditionDraft(cond)) {
+      if (cond.logic !== "AND" && cond.logic !== "OR") {
         issues.push({
-          message: `Operator "${cond.op}" on "${fieldId}" requires at least 1 value.`,
+          message: "Compound condition must use AND or OR logic.",
           edgeId: edge.id,
         })
         continue
       }
-      if (cond.value.length > 50) {
+      if (cond.rules.length < 1 || cond.rules.length > 10) {
         issues.push({
-          message: `Operator "${cond.op}" on "${fieldId}" cannot exceed 50 items.`,
+          message: "Compound condition must define between 1 and 10 rules.",
           edgeId: edge.id,
         })
         continue
       }
-    } else if (Array.isArray(cond.value)) {
-      issues.push({
-        message: `Operator "${cond.op}" on "${fieldId}" requires a single value.`,
-        edgeId: edge.id,
-      })
-      continue
-    }
-
-    const values = Array.isArray(cond.value) ? cond.value : [cond.value]
-
-    if (fieldType === "number") {
-      const validNumbers = values.every(
-        (v) => typeof v === "number" && Number.isFinite(v)
-      )
-      if (!validNumbers) {
-        issues.push({
-          message: `Condition on numeric field "${fieldId}" requires finite numeric value(s).`,
-          edgeId: edge.id,
-        })
-      }
-    } else if (fieldType === "checkbox") {
-      if (!values.every((v) => typeof v === "boolean")) {
-        issues.push({
-          message: `Condition on checkbox field "${fieldId}" requires a boolean (true/false) value.`,
-          edgeId: edge.id,
-        })
-      }
-    } else if (fieldType === "select") {
-      const validStrings = values.every(
-        (v) => typeof v === "string" && v.length > 0 && v.length <= 200
-      )
-      if (!validStrings) {
-        issues.push({
-          message: `Condition on select field "${fieldId}" requires valid option string(s).`,
-          edgeId: edge.id,
-        })
-      } else if (
-        selectOptions !== null &&
-        !values.every((v) => selectOptions.has(v as string))
-      ) {
-        issues.push({
-          message: `Condition value for select field "${fieldId}" must match defined options.`,
-          edgeId: edge.id,
-        })
+      for (const rule of cond.rules) {
+        validateLeafRule(rule, edge.id, reservedMap, schemaFieldMap, issues)
       }
     } else {
-      const validText = values.every(
-        (v) => typeof v === "string" && v.length <= 200
-      )
-      if (!validText) {
-        issues.push({
-          message: `Condition value on "${fieldId}" must be a string up to 200 characters.`,
-          edgeId: edge.id,
-        })
-      }
+      validateLeafRule(cond, edge.id, reservedMap, schemaFieldMap, issues)
     }
   }
 
   return issues
+}
+
+function isStageNodeType(nodeType: WorkflowNodeType): boolean {
+  return nodeType === "OFFICE" || nodeType === "STUDENT_DEPARTMENT"
 }
 
 export function autoLayoutWorkflowNodes(
@@ -775,8 +903,11 @@ export function autoLayoutWorkflowNodes(
   for (const node of nodes) {
     if (!layerMap.has(node.id)) {
       if (node.data.nodeType === "START") layerMap.set(node.id, 0)
-      else if (node.data.nodeType === "OFFICE") layerMap.set(node.id, 1)
-    } else if (node.data.nodeType === "OFFICE" && layerMap.get(node.id) === 0) {
+      else if (isStageNodeType(node.data.nodeType)) layerMap.set(node.id, 1)
+    } else if (
+      isStageNodeType(node.data.nodeType) &&
+      layerMap.get(node.id) === 0
+    ) {
       layerMap.set(node.id, 1)
     }
   }

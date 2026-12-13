@@ -12,8 +12,14 @@ OPS = {
     "not_in": lambda a, b: a not in b,
 }
 
+VALID_NODE_TYPES = {"START", "OFFICE", "STUDENT_DEPARTMENT", "END"}
+
 
 def validate_workflow_dag(nodes: list[dict], edges: list[dict]) -> None:
+    for node in nodes:
+        if node.get("node_type") not in VALID_NODE_TYPES:
+            raise ValueError(f"Unsupported workflow node_type: {node.get('node_type')}")
+
     start_nodes = [n["id"] for n in nodes if n["node_type"] == "START"]
     end_nodes = [n["id"] for n in nodes if n["node_type"] == "END"]
     if len(start_nodes) != 1 or len(end_nodes) != 1:
@@ -22,6 +28,8 @@ def validate_workflow_dag(nodes: list[dict], edges: list[dict]) -> None:
     for node in nodes:
         if node["node_type"] == "OFFICE" and node.get("office_id") is None:
             raise ValueError(f"OFFICE node {node['id']} must be assigned to an office")
+        if node["node_type"] != "OFFICE" and node.get("office_id") is not None:
+            raise ValueError(f"{node['node_type']} node {node['id']} cannot specify an office_id")
 
     start_id, end_id = start_nodes[0], end_nodes[0]
     node_ids = {n["id"] for n in nodes}
@@ -87,18 +95,36 @@ def validate_workflow_dag(nodes: list[dict], edges: list[dict]) -> None:
             )
 
 
-def evaluate_condition(condition: dict | None, context: dict) -> bool:
-    if condition is None:
-        return True
-    field = condition.get("field")
-    op_name = condition.get("op")
-    expected = condition.get("value")
+def _evaluate_leaf_condition(rule: dict, context: dict) -> bool:
+    if not isinstance(rule, dict):
+        return False
+    field = rule.get("field")
+    op_name = rule.get("op")
+    expected = rule.get("value")
     if field not in context or op_name not in OPS:
         return False
     try:
         return bool(OPS[op_name](context[field], expected))
     except TypeError:
         return False
+
+
+def evaluate_condition(condition: dict | None, context: dict) -> bool:
+    if condition is None:
+        return True
+    if not isinstance(condition, dict):
+        return False
+    if "rules" in condition:
+        logic = condition.get("logic")
+        rules = condition.get("rules")
+        if not isinstance(rules, list) or not rules:
+            return False
+        if logic == "AND":
+            return all(_evaluate_leaf_condition(rule, context) for rule in rules)
+        if logic == "OR":
+            return any(_evaluate_leaf_condition(rule, context) for rule in rules)
+        return False
+    return _evaluate_leaf_condition(condition, context)
 
 
 def resolve_next_node_id(current_node_id: int, edges: list[dict], context: dict) -> int:

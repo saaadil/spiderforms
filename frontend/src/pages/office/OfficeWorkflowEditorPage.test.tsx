@@ -484,4 +484,209 @@ describe("OfficeWorkflowEditorPage", () => {
       await screen.findByRole("button", { name: "Reopen Form" })
     ).toBeInTheDocument()
   })
+
+  it("supports STUDENT_DEPARTMENT dynamic stage and compound AND/OR edge rules in the inspector", async () => {
+    setStoredToken("office-token")
+    let capturedSavePayload: WorkflowSaveRequest | null = null
+
+    let detailState: FormDetailResponse = {
+      id: 80,
+      title: "Hostel Vacation Form",
+      description: "Year 1 goes through student's department first",
+      issued_by_office_id: 20,
+      issued_by_office_name: "Dean Academic",
+      fields_schema: [
+        {
+          id: "amount",
+          label: "Security Deposit",
+          type: "number",
+          required: true,
+        },
+        {
+          id: "notes",
+          label: "Reason",
+          type: "text",
+          required: false,
+        },
+      ],
+      target_departments: null,
+      target_years: null,
+      is_published: false,
+      is_closed: false,
+      created_at: "2026-02-01T00:00:00Z",
+      nodes: [],
+      edges: [],
+    }
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input as Request
+      const url = new URL(req.url)
+
+      if (url.pathname === "/api/forms/offices") {
+        return jsonResponse(OFFICES, 200)
+      }
+      if (url.pathname === "/api/forms/80" && req.method === "GET") {
+        return jsonResponse(detailState, 200)
+      }
+      if (url.pathname === "/api/forms/80/workflow" && req.method === "PUT") {
+        capturedSavePayload = (await req.json()) as WorkflowSaveRequest
+        const nodeIdByClient = new Map<string, number>()
+        const savedNodes = capturedSavePayload.nodes.map((n, idx) => {
+          const dbId = 100 + idx
+          nodeIdByClient.set(n.client_id, dbId)
+          const officeName =
+            n.office_id !== null
+              ? (OFFICES.find((o) => o.id === n.office_id)?.name ?? null)
+              : null
+          return {
+            id: dbId,
+            office_id: n.office_id ?? null,
+            office_name: officeName,
+            node_type: n.node_type,
+            pos_x: n.pos_x,
+            pos_y: n.pos_y,
+          }
+        })
+        const savedEdges = capturedSavePayload.edges.map((e, idx) => ({
+          id: 200 + idx,
+          source_node_id: nodeIdByClient.get(e.source_client_id)!,
+          target_node_id: nodeIdByClient.get(e.target_client_id)!,
+          priority: e.priority,
+          condition:
+            (e.condition as Record<string, unknown> | null | undefined) ?? null,
+        }))
+        detailState = {
+          ...detailState,
+          nodes: savedNodes,
+          edges: savedEdges,
+        }
+        return jsonResponse(detailState, 200)
+      }
+      if (url.pathname === "/api/forms/80/publish" && req.method === "POST") {
+        detailState = { ...detailState, is_published: true }
+        return jsonResponse(detailState, 200)
+      }
+      return jsonResponse({ detail: "Unhandled" }, 404)
+    })
+
+    const user = userEvent.setup()
+    renderWorkflowEditor(80)
+
+    expect(
+      await screen.findByText(/Workflow Designer — Hostel Vacation Form/)
+    ).toBeInTheDocument()
+
+    // Add Student's Department (Dynamic) node
+    await user.click(
+      screen.getByRole("button", { name: "Student's Department (Dynamic)" })
+    )
+    expect(
+      await screen.findByText(/Target office is resolved dynamically/)
+    ).toBeInTheDocument()
+
+    // Add Dean Academic stage
+    await user.click(screen.getByLabelText("Office Stage"))
+    await user.click(
+      await screen.findByRole("option", { name: "Dean Academic (Admin)" })
+    )
+    await user.click(screen.getByRole("button", { name: "Add Office Stage" }))
+
+    // Connect START -> Student's Department (Dynamic) with compound OR condition
+    await user.click(screen.getByLabelText("From Stage"))
+    await user.click(await screen.findByRole("option", { name: "START" }))
+    await user.click(screen.getByLabelText("To Stage"))
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Student's Department (Dynamic)",
+      })
+    )
+    await user.click(screen.getByRole("button", { name: "Connect" }))
+
+    await user.click(screen.getByRole("button", { name: "Conditional" }))
+    const priorityInput = screen.getByLabelText(/Priority/)
+    await user.clear(priorityInput)
+    await user.type(priorityInput, "1")
+
+    // Default Rule 1 is student.academic_year == 1; add Rule 2 -> Security Deposit > 500
+    await user.click(screen.getByRole("button", { name: "Add Rule" }))
+    const rule2 = await screen.findByTestId("condition-rule-2")
+    await user.click(within(rule2).getByLabelText("Condition Field"))
+    await user.click(
+      await screen.findByRole("option", { name: "Security Deposit (amount)" })
+    )
+    await user.click(within(rule2).getByLabelText("Operator"))
+    await user.click(await screen.findByRole("option", { name: ">" }))
+    await user.type(within(rule2).getByLabelText("Numeric Value"), "500")
+
+    // Switch logic from AND to OR
+    await user.click(screen.getByRole("button", { name: "Match ANY (OR)" }))
+
+    // Connect fallback START -> Dean Academic
+    await user.click(screen.getByLabelText("From Stage"))
+    await user.click(await screen.findByRole("option", { name: "START" }))
+    await user.click(screen.getByLabelText("To Stage"))
+    await user.click(
+      await screen.findByRole("option", { name: "Dean Academic" })
+    )
+    await user.click(screen.getByRole("button", { name: "Connect" }))
+
+    // Connect Student's Department (Dynamic) -> Dean Academic
+    await user.click(screen.getByLabelText("From Stage"))
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Student's Department (Dynamic)",
+      })
+    )
+    await user.click(screen.getByLabelText("To Stage"))
+    await user.click(
+      await screen.findByRole("option", { name: "Dean Academic" })
+    )
+    await user.click(screen.getByRole("button", { name: "Connect" }))
+
+    // Connect Dean Academic -> END
+    await user.click(screen.getByLabelText("From Stage"))
+    await user.click(
+      await screen.findByRole("option", { name: "Dean Academic" })
+    )
+    await user.click(screen.getByLabelText("To Stage"))
+    await user.click(await screen.findByRole("option", { name: "END" }))
+    await user.click(screen.getByRole("button", { name: "Connect" }))
+
+    expect(await screen.findByText("Valid Workflow DAG")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Save Workflow" }))
+
+    await waitFor(() => {
+      expect(capturedSavePayload).not.toBeNull()
+    })
+
+    const saved = capturedSavePayload!
+    const dynSaved = saved.nodes.find(
+      (n) => n.node_type === "STUDENT_DEPARTMENT"
+    )
+    expect(dynSaved).toBeDefined()
+    expect(dynSaved?.office_id).toBeNull()
+
+    const condEdge = saved.edges.find((e) => e.condition !== null)
+    expect(condEdge?.priority).toBe(1)
+    expect(condEdge?.condition).toEqual({
+      logic: "OR",
+      rules: [
+        { field: "student.academic_year", op: "==", value: 1 },
+        { field: "amount", op: ">", value: 500 },
+      ],
+    })
+
+    // Publish succeeds once saved
+    const publishBtn = screen.getByRole("button", { name: "Publish Form" })
+    await waitFor(() => {
+      expect(publishBtn).toBeEnabled()
+    })
+    await user.click(publishBtn)
+    const dialog = await screen.findByRole("dialog")
+    await user.click(
+      within(dialog).getByRole("button", { name: "Confirm Publish" })
+    )
+    expect(await screen.findByText(/This form is published/i)).toBeVisible()
+  })
 })

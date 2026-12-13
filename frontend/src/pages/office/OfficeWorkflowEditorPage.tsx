@@ -22,6 +22,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   GitBranch,
+  GraduationCap,
   LayoutGrid,
   Loader2,
   Lock,
@@ -89,14 +90,17 @@ import {
   autoLayoutWorkflowNodes,
   formatEdgeLabel,
   getConditionFieldOptions,
+  getConditionRules,
   getNodeDisplayLabel,
   hydrateWorkflowGraph,
   parseFiniteNumber,
   parseFiniteNumberList,
   serializeWorkflowGraph,
   validateWorkflowGraph,
+  type CompoundConditionLogic,
   type ConditionFieldOption,
   type WorkflowConditionDraft,
+  type WorkflowEdgeConditionDraft,
   type WorkflowFlowEdge,
   type WorkflowFlowNode,
 } from "@/pages/office/workflowGraph"
@@ -482,6 +486,38 @@ function WorkflowEditorInner({
     setIsDirty(true)
   }
 
+  function handleAddStudentDepartmentStage() {
+    if (isReadOnly) return
+
+    idCounterRef.current += 1
+    const stageNodeCount = nodes.filter(
+      (n) =>
+        n.data.nodeType === "OFFICE" ||
+        n.data.nodeType === "STUDENT_DEPARTMENT"
+    ).length
+    const newNode: WorkflowFlowNode = {
+      id: `stage_new_${idCounterRef.current}`,
+      type: "STUDENT_DEPARTMENT",
+      position: {
+        x: 340 + (stageNodeCount % 3) * 60,
+        y: 120 + (stageNodeCount % 4) * 120,
+      },
+      deletable: true,
+      data: {
+        nodeType: "STUDENT_DEPARTMENT",
+        officeId: null,
+        officeName: null,
+        officeType: null,
+        hasInactiveOffice: false,
+      },
+    }
+
+    setNodes((prev) => [...prev, newNode])
+    setSelectedEdgeId(null)
+    setSelectedNodeId(newNode.id)
+    setIsDirty(true)
+  }
+
   function handleConnectNodes() {
     if (isReadOnly || !connectSource || !connectTarget) return
     const conn: Connection = {
@@ -550,10 +586,10 @@ function WorkflowEditorInner({
     edgeId: string,
     updater: (prev: {
       priority: number
-      condition: WorkflowConditionDraft | null
+      condition: WorkflowEdgeConditionDraft | null
     }) => {
       priority: number
-      condition: WorkflowConditionDraft | null
+      condition: WorkflowEdgeConditionDraft | null
     }
   ) {
     if (isReadOnly) return
@@ -786,6 +822,14 @@ function WorkflowEditorInner({
               >
                 <Plus className="size-4" />
                 Add Office Stage
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleAddStudentDepartmentStage}
+              >
+                <GraduationCap className="size-4" />
+                Student&apos;s Department (Dynamic)
               </Button>
             </div>
 
@@ -1228,10 +1272,18 @@ function NodeInspectorCard({
             ? "Entry point triggered immediately upon student submission (cannot be deleted)."
             : node.data.nodeType === "END"
               ? "Terminal approval node completing the application as APPROVED (cannot be deleted)."
-              : "Office approval stage."}
+              : node.data.nodeType === "STUDENT_DEPARTMENT"
+                ? "Dynamically routes at submission or advancement time to the applicant student's home department office."
+                : "Office approval stage."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {node.data.nodeType === "STUDENT_DEPARTMENT" ? (
+          <p className="rounded-md border border-violet-200 bg-violet-50/70 p-2.5 text-xs text-violet-900 dark:border-violet-900/60 dark:bg-violet-950/30 dark:text-violet-200">
+            Target office is resolved dynamically from each student&apos;s
+            department when the application reaches this stage.
+          </p>
+        ) : null}
         {node.data.nodeType === "OFFICE" ? (
           <div className="space-y-1.5">
             <Label htmlFor="node-inspector-office">Assigned Office</Label>
@@ -1289,7 +1341,9 @@ function NodeInspectorCard({
           )}
         </div>
 
-        {!isReadOnly && node.data.nodeType === "OFFICE" ? (
+        {!isReadOnly &&
+        (node.data.nodeType === "OFFICE" ||
+          node.data.nodeType === "STUDENT_DEPARTMENT") ? (
           <Button
             type="button"
             variant="destructive"
@@ -1318,13 +1372,22 @@ interface EdgeInspectorCardProps {
     edgeId: string,
     updater: (prev: {
       priority: number
-      condition: WorkflowConditionDraft | null
+      condition: WorkflowEdgeConditionDraft | null
     }) => {
       priority: number
-      condition: WorkflowConditionDraft | null
+      condition: WorkflowEdgeConditionDraft | null
     }
   ) => void
   onDeleteEdge: (edgeId: string) => void
+}
+
+function buildConditionFromRules(
+  logic: CompoundConditionLogic,
+  rules: WorkflowConditionDraft[]
+): WorkflowEdgeConditionDraft | null {
+  if (rules.length === 0) return null
+  if (rules.length === 1) return rules[0]
+  return { logic, rules }
 }
 
 function EdgeInspectorCard({
@@ -1341,31 +1404,19 @@ function EdgeInspectorCard({
   const dstNode = nodeMap.get(edge.target)
   const priority = edge.data?.priority ?? 0
   const condition = edge.data?.condition ?? null
+  const { logic, rules } = getConditionRules(condition)
 
   const contextFields = conditionFieldOptions.filter(
     (f) => f.source === "context"
   )
   const formFields = conditionFieldOptions.filter((f) => f.source === "form")
 
-  const activeFieldMeta = condition
-    ? (conditionFieldMap.get(condition.field) ?? null)
-    : null
-  const isStaleField = Boolean(
-    condition && condition.field !== "" && !activeFieldMeta
-  )
-  const allowedOps = activeFieldMeta?.allowedOps ?? [
-    "==",
-    "!=",
-    "in",
-    "not_in",
-  ]
-  const isListOp = condition?.op === "in" || condition?.op === "not_in"
-
   function handleSetMode(mode: "FALLBACK" | "CONDITIONAL") {
     if (mode === "FALLBACK") {
       onUpdateEdge(edge.id, () => ({ priority: 0, condition: null }))
       return
     }
+    if (condition !== null) return
     const defaultField = conditionFieldOptions[0]
     onUpdateEdge(edge.id, (prev) => ({
       priority: prev.priority,
@@ -1375,62 +1426,79 @@ function EdgeInspectorCard({
     }))
   }
 
-  function handleFieldChange(nextFieldId: string) {
-    const meta = conditionFieldMap.get(nextFieldId)
-    if (!meta) return
-    onUpdateEdge(edge.id, (prev) => ({
-      priority: prev.priority,
-      condition: defaultConditionForField(meta, activeDepartments),
-    }))
+  function handleLogicChange(nextLogic: CompoundConditionLogic) {
+    onUpdateEdge(edge.id, (prev) => {
+      const current = getConditionRules(prev.condition)
+      return {
+        priority: prev.priority,
+        condition: buildConditionFromRules(nextLogic, current.rules),
+      }
+    })
   }
 
-  function handleOperatorChange(nextOp: WorkflowConditionOp) {
-    if (!condition) return
-    const nextIsList = nextOp === "in" || nextOp === "not_in"
-    const prevIsList = condition.op === "in" || condition.op === "not_in"
-
+  function handleRuleFieldChange(ruleIndex: number, nextFieldId: string) {
+    const meta = conditionFieldMap.get(nextFieldId)
+    if (!meta) return
     onUpdateEdge(edge.id, (prev) => {
-      if (!prev.condition) return prev
-      let nextValue = prev.condition.value
-      let nextRawValue = prev.condition.rawValue
+      const current = getConditionRules(prev.condition)
+      const nextRule = defaultConditionForField(meta, activeDepartments)
+      const nextRules = current.rules.map((r, idx) =>
+        idx === ruleIndex ? nextRule : r
+      )
+      return {
+        priority: prev.priority,
+        condition: buildConditionFromRules(current.logic, nextRules),
+      }
+    })
+  }
+
+  function handleRuleOperatorChange(
+    ruleIndex: number,
+    nextOp: WorkflowConditionOp
+  ) {
+    onUpdateEdge(edge.id, (prev) => {
+      const current = getConditionRules(prev.condition)
+      const targetRule = current.rules[ruleIndex]
+      if (!targetRule) return prev
+      const fieldMeta = conditionFieldMap.get(targetRule.field) ?? null
+      const nextIsList = nextOp === "in" || nextOp === "not_in"
+      const prevIsList = targetRule.op === "in" || targetRule.op === "not_in"
+      let nextValue = targetRule.value
+      let nextRawValue = targetRule.rawValue
 
       if (nextIsList && !prevIsList) {
-        if (activeFieldMeta?.valueKind === "number") {
+        if (fieldMeta?.valueKind === "number") {
           const parsed =
-            typeof prev.condition.value === "number"
-              ? prev.condition.value
-              : null
+            typeof targetRule.value === "number" ? targetRule.value : null
           nextValue = parsed !== null ? [parsed] : []
           nextRawValue = parsed !== null ? String(parsed) : ""
-        } else if (activeFieldMeta?.valueKind === "student_year") {
+        } else if (fieldMeta?.valueKind === "student_year") {
           const yr =
-            typeof prev.condition.value === "number" ? prev.condition.value : 1
+            typeof targetRule.value === "number" ? targetRule.value : 1
           nextValue = [yr]
-        } else if (activeFieldMeta?.valueKind === "student_department") {
+        } else if (fieldMeta?.valueKind === "student_department") {
           const dept =
-            typeof prev.condition.value === "number"
-              ? prev.condition.value
+            typeof targetRule.value === "number"
+              ? targetRule.value
               : (activeDepartments[0]?.id ?? 1)
           nextValue = [dept]
         } else {
           const strVal =
-            typeof prev.condition.value === "string"
-              ? prev.condition.value.trim()
+            typeof targetRule.value === "string"
+              ? targetRule.value.trim()
               : ""
           nextValue = strVal ? [strVal] : []
           nextRawValue = strVal
         }
       } else if (!nextIsList && prevIsList) {
-        const arr = Array.isArray(prev.condition.value)
-          ? prev.condition.value
-          : []
-        if (activeFieldMeta?.valueKind === "number") {
+        const arr = Array.isArray(targetRule.value) ? targetRule.value : []
+        if (fieldMeta?.valueKind === "number") {
           const first = typeof arr[0] === "number" ? arr[0] : null
           nextValue = first !== null ? first : ""
           nextRawValue = first !== null ? String(first) : ""
-        } else if (activeFieldMeta?.valueKind === "student_year") {
+        } else if (fieldMeta?.valueKind === "student_year") {
           nextValue = typeof arr[0] === "number" ? arr[0] : 1
-        } else if (activeFieldMeta?.valueKind === "student_department") {
+        } else if (fieldMeta?.valueKind === "student_department") {
           nextValue =
             typeof arr[0] === "number"
               ? arr[0]
@@ -1442,14 +1510,70 @@ function EdgeInspectorCard({
         }
       }
 
+      const updatedRule: WorkflowConditionDraft = {
+        field: targetRule.field,
+        op: nextOp,
+        value: nextValue,
+        rawValue: nextRawValue,
+      }
+      const nextRules = current.rules.map((r, idx) =>
+        idx === ruleIndex ? updatedRule : r
+      )
       return {
         priority: prev.priority,
-        condition: {
-          field: prev.condition.field,
-          op: nextOp,
-          value: nextValue,
-          rawValue: nextRawValue,
-        },
+        condition: buildConditionFromRules(current.logic, nextRules),
+      }
+    })
+  }
+
+  function handleRuleValueChange(
+    ruleIndex: number,
+    nextValue: WorkflowConditionSchema["value"],
+    nextRaw?: string
+  ) {
+    onUpdateEdge(edge.id, (prev) => {
+      const current = getConditionRules(prev.condition)
+      const nextRules = current.rules.map((r, idx) =>
+        idx === ruleIndex ? { ...r, value: nextValue, rawValue: nextRaw } : r
+      )
+      return {
+        priority: prev.priority,
+        condition: buildConditionFromRules(current.logic, nextRules),
+      }
+    })
+  }
+
+  function handleAddRule() {
+    if (isReadOnly) return
+    onUpdateEdge(edge.id, (prev) => {
+      const current = getConditionRules(prev.condition)
+      if (current.rules.length >= 10) return prev
+      const usedFields = new Set(current.rules.map((r) => r.field))
+      const nextField =
+        conditionFieldOptions.find((opt) => !usedFields.has(opt.id)) ??
+        conditionFieldOptions[0]
+      const newRule: WorkflowConditionDraft = nextField
+        ? defaultConditionForField(nextField, activeDepartments)
+        : { field: "", op: "==", value: "" }
+      return {
+        priority: prev.priority,
+        condition: buildConditionFromRules(current.logic, [
+          ...current.rules,
+          newRule,
+        ]),
+      }
+    })
+  }
+
+  function handleRemoveRule(ruleIndex: number) {
+    if (isReadOnly) return
+    onUpdateEdge(edge.id, (prev) => {
+      const current = getConditionRules(prev.condition)
+      if (current.rules.length <= 1) return prev
+      const nextRules = current.rules.filter((_, idx) => idx !== ruleIndex)
+      return {
+        priority: prev.priority,
+        condition: buildConditionFromRules(current.logic, nextRules),
       }
     })
   }
@@ -1511,90 +1635,187 @@ function EdgeInspectorCard({
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edge-inspector-field">Condition Field</Label>
-              <Select
-                disabled={isReadOnly}
-                value={condition.field}
-                onValueChange={handleFieldChange}
-              >
-                <SelectTrigger id="edge-inspector-field" className="w-full">
-                  <SelectValue placeholder="Choose field..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {isStaleField ? (
-                    <SelectItem value={condition.field}>
-                      {condition.field} (Removed / Unknown)
-                    </SelectItem>
-                  ) : null}
-                  <SelectGroup>
-                    <SelectLabel>Student Context</SelectLabel>
-                    {contextFields.map((opt) => (
-                      <SelectItem key={opt.id} value={opt.id}>
-                        {opt.label} ({opt.id})
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                  {formFields.length > 0 ? (
-                    <SelectGroup>
-                      <SelectLabel>Form Fields</SelectLabel>
-                      {formFields.map((opt) => (
-                        <SelectItem key={opt.id} value={opt.id}>
-                          {opt.label} ({opt.id})
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ) : null}
-                </SelectContent>
-              </Select>
-              {isStaleField ? (
-                <p className="text-xs text-destructive">
-                  This field is not in the form schema. Select a valid field.
-                </p>
-              ) : null}
-            </div>
+            {rules.length > 1 ? (
+              <div className="space-y-1.5">
+                <Label>Condition Logic</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isReadOnly}
+                    variant={logic === "AND" ? "default" : "outline"}
+                    onClick={() => handleLogicChange("AND")}
+                  >
+                    Match ALL (AND)
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isReadOnly}
+                    variant={logic === "OR" ? "default" : "outline"}
+                    onClick={() => handleLogicChange("OR")}
+                  >
+                    Match ANY (OR)
+                  </Button>
+                </div>
+              </div>
+            ) : null}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edge-inspector-operator">Operator</Label>
-              <Select
-                disabled={isReadOnly}
-                value={condition.op}
-                onValueChange={(val) =>
-                  handleOperatorChange(val as WorkflowConditionOp)
-                }
-              >
-                <SelectTrigger id="edge-inspector-operator" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {allowedOps.map((op) => (
-                    <SelectItem key={op} value={op}>
-                      {op}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <div className="space-y-3">
+              {rules.map((rule, ruleIdx) => {
+                const isSingle = rules.length === 1
+                const fieldSelectId = isSingle
+                  ? "edge-inspector-field"
+                  : `edge-inspector-field-${ruleIdx + 1}`
+                const opSelectId = isSingle
+                  ? "edge-inspector-operator"
+                  : `edge-inspector-operator-${ruleIdx + 1}`
+                const valueInputId = isSingle
+                  ? "edge-inspector-value"
+                  : `edge-inspector-value-${ruleIdx + 1}`
 
-            <ConditionValueEditor
-              condition={condition}
-              fieldMeta={activeFieldMeta}
-              isListOp={isListOp}
-              activeDepartments={activeDepartments}
-              isReadOnly={isReadOnly}
-              onChange={(nextValue, nextRaw) => {
-                onUpdateEdge(edge.id, (prev) => ({
-                  ...prev,
-                  condition: prev.condition
-                    ? {
-                        ...prev.condition,
-                        value: nextValue,
-                        rawValue: nextRaw,
+                const activeFieldMeta =
+                  conditionFieldMap.get(rule.field) ?? null
+                const isStaleField = Boolean(
+                  rule.field !== "" && !activeFieldMeta
+                )
+                const allowedOps = activeFieldMeta?.allowedOps ?? [
+                  "==",
+                  "!=",
+                  "in",
+                  "not_in",
+                ]
+                const isListOp = rule.op === "in" || rule.op === "not_in"
+
+                return (
+                  <div
+                    key={ruleIdx}
+                    data-testid={`condition-rule-${ruleIdx + 1}`}
+                    className={
+                      isSingle
+                        ? "space-y-3"
+                        : "space-y-3 rounded-md border bg-muted/20 p-3"
+                    }
+                  >
+                    {!isSingle ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-muted-foreground">
+                          Rule {ruleIdx + 1}
+                        </span>
+                        {!isReadOnly ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Remove rule ${ruleIdx + 1}`}
+                            onClick={() => handleRemoveRule(ruleIdx)}
+                          >
+                            <Trash2 className="size-3" />
+                            Remove
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor={fieldSelectId}>Condition Field</Label>
+                      <Select
+                        disabled={isReadOnly}
+                        value={rule.field}
+                        onValueChange={(nextFieldId) =>
+                          handleRuleFieldChange(ruleIdx, nextFieldId)
+                        }
+                      >
+                        <SelectTrigger id={fieldSelectId} className="w-full">
+                          <SelectValue placeholder="Choose field..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {isStaleField ? (
+                            <SelectItem value={rule.field}>
+                              {rule.field} (Removed / Unknown)
+                            </SelectItem>
+                          ) : null}
+                          <SelectGroup>
+                            <SelectLabel>Student Context</SelectLabel>
+                            {contextFields.map((opt) => (
+                              <SelectItem key={opt.id} value={opt.id}>
+                                {opt.label} ({opt.id})
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                          {formFields.length > 0 ? (
+                            <SelectGroup>
+                              <SelectLabel>Form Fields</SelectLabel>
+                              {formFields.map((opt) => (
+                                <SelectItem key={opt.id} value={opt.id}>
+                                  {opt.label} ({opt.id})
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          ) : null}
+                        </SelectContent>
+                      </Select>
+                      {isStaleField ? (
+                        <p className="text-xs text-destructive">
+                          This field is not in the form schema. Select a valid
+                          field.
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor={opSelectId}>Operator</Label>
+                      <Select
+                        disabled={isReadOnly}
+                        value={rule.op}
+                        onValueChange={(val) =>
+                          handleRuleOperatorChange(
+                            ruleIdx,
+                            val as WorkflowConditionOp
+                          )
+                        }
+                      >
+                        <SelectTrigger id={opSelectId} className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {allowedOps.map((op) => (
+                            <SelectItem key={op} value={op}>
+                              {op}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <ConditionValueEditor
+                      inputId={valueInputId}
+                      condition={rule}
+                      fieldMeta={activeFieldMeta}
+                      isListOp={isListOp}
+                      activeDepartments={activeDepartments}
+                      isReadOnly={isReadOnly}
+                      onChange={(nextValue, nextRaw) =>
+                        handleRuleValueChange(ruleIdx, nextValue, nextRaw)
                       }
-                    : null,
-                }))
-              }}
-            />
+                    />
+                  </div>
+                )
+              })}
+            </div>
+
+            {!isReadOnly && rules.length < 10 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={handleAddRule}
+              >
+                <Plus className="size-3.5" />
+                Add Rule
+              </Button>
+            ) : null}
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
@@ -1621,6 +1842,7 @@ function EdgeInspectorCard({
 }
 
 interface ConditionValueEditorProps {
+  inputId?: string
   condition: WorkflowConditionDraft
   fieldMeta: ConditionFieldOption | null
   isListOp: boolean
@@ -1633,6 +1855,7 @@ interface ConditionValueEditorProps {
 }
 
 function ConditionValueEditor({
+  inputId = "edge-inspector-value",
   condition,
   fieldMeta,
   isListOp,
@@ -1646,13 +1869,13 @@ function ConditionValueEditor({
     const boolStr = condition.value === true ? "true" : "false"
     return (
       <div className="space-y-1.5">
-        <Label htmlFor="edge-inspector-value">Condition Value</Label>
+        <Label htmlFor={inputId}>Condition Value</Label>
         <Select
           disabled={isReadOnly}
           value={boolStr}
           onValueChange={(val) => onChange(val === "true")}
         >
-          <SelectTrigger id="edge-inspector-value" className="w-full">
+          <SelectTrigger id={inputId} className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1704,13 +1927,13 @@ function ConditionValueEditor({
       typeof condition.value === "number" ? String(condition.value) : "1"
     return (
       <div className="space-y-1.5">
-        <Label htmlFor="edge-inspector-value">Academic Year</Label>
+        <Label htmlFor={inputId}>Academic Year</Label>
         <Select
           disabled={isReadOnly}
           value={currentYear}
           onValueChange={(val) => onChange(Number(val))}
         >
-          <SelectTrigger id="edge-inspector-value" className="w-full">
+          <SelectTrigger id={inputId} className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1783,13 +2006,13 @@ function ConditionValueEditor({
       typeof condition.value === "number" ? condition.value : null
     return (
       <div className="space-y-1.5">
-        <Label htmlFor="edge-inspector-value">Department</Label>
+        <Label htmlFor={inputId}>Department</Label>
         <Select
           disabled={isReadOnly}
           value={currentDeptId !== null ? String(currentDeptId) : ""}
           onValueChange={(val) => onChange(Number(val))}
         >
-          <SelectTrigger id="edge-inspector-value" className="w-full">
+          <SelectTrigger id={inputId} className="w-full">
             <SelectValue placeholder="Choose department..." />
           </SelectTrigger>
           <SelectContent>
@@ -1867,13 +2090,13 @@ function ConditionValueEditor({
     const currentOpt = typeof condition.value === "string" ? condition.value : ""
     return (
       <div className="space-y-1.5">
-        <Label htmlFor="edge-inspector-value">Option Value</Label>
+        <Label htmlFor={inputId}>Option Value</Label>
         <Select
           disabled={isReadOnly}
           value={currentOpt}
           onValueChange={(val) => onChange(val)}
         >
-          <SelectTrigger id="edge-inspector-value" className="w-full">
+          <SelectTrigger id={inputId} className="w-full">
             <SelectValue placeholder="Choose option..." />
           </SelectTrigger>
           <SelectContent>
@@ -1903,11 +2126,11 @@ function ConditionValueEditor({
     if (isListOp) {
       return (
         <div className="space-y-1.5">
-          <Label htmlFor="edge-inspector-value">
+          <Label htmlFor={inputId}>
             Numeric Values (comma-separated)
           </Label>
           <Input
-            id="edge-inspector-value"
+            id={inputId}
             disabled={isReadOnly}
             placeholder="e.g. 1000, 2500"
             value={rawDisplay}
@@ -1928,9 +2151,9 @@ function ConditionValueEditor({
 
     return (
       <div className="space-y-1.5">
-        <Label htmlFor="edge-inspector-value">Numeric Value</Label>
+        <Label htmlFor={inputId}>Numeric Value</Label>
         <Input
-          id="edge-inspector-value"
+          id={inputId}
           type="text"
           inputMode="decimal"
           disabled={isReadOnly}
@@ -1953,11 +2176,11 @@ function ConditionValueEditor({
       (Array.isArray(condition.value) ? condition.value.map(String).join(", ") : "")
     return (
       <div className="space-y-1.5">
-        <Label htmlFor="edge-inspector-value">
+        <Label htmlFor={inputId}>
           Values (comma-separated)
         </Label>
         <Input
-          id="edge-inspector-value"
+          id={inputId}
           disabled={isReadOnly}
           placeholder="e.g. Urgent, Medical"
           value={rawDisplay}
@@ -1978,9 +2201,9 @@ function ConditionValueEditor({
     typeof condition.value === "string" ? condition.value : ""
   return (
     <div className="space-y-1.5">
-      <Label htmlFor="edge-inspector-value">Condition Value</Label>
+      <Label htmlFor={inputId}>Condition Value</Label>
       <Input
-        id="edge-inspector-value"
+        id={inputId}
         type={kind === "date" ? "date" : "text"}
         disabled={isReadOnly}
         value={strValue}

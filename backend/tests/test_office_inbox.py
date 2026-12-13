@@ -118,6 +118,7 @@ def test_office_inbox_fifo_filtering_pagination_and_exclusions(
     rejected_row = db_session.get(Application, app_rejected_id)
     rejected_row.status = "REJECTED"
     rejected_row.current_node_id = None
+    rejected_row.current_office_id = None
     rejected_row.completed_at = utcnow()
 
     correction_row = db_session.get(Application, app_correction_id)
@@ -253,6 +254,7 @@ def test_office_applications_all_visibility_rules_no_duplicates_and_filtering(
     )
     past_row = db_session.get(Application, app_past_stage_id)
     past_row.current_node_id = office_c_node_id
+    past_row.current_office_id = office_c.id
     db_session.add(
         ApplicationHistory(
             application_id=app_past_stage_id,
@@ -450,6 +452,7 @@ def test_get_office_application_detail_across_all_three_visibility_paths(
     )
     app_row = db_session.get(Application, app_id)
     app_row.current_node_id = office_c_node_id
+    app_row.current_office_id = office_c.id
     db_session.add(
         ApplicationHistory(
             application_id=app_id,

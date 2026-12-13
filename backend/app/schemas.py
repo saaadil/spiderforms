@@ -262,9 +262,18 @@ class WorkflowConditionSchema(BaseModel):
         return self
 
 
+class WorkflowCompoundConditionSchema(BaseModel):
+    logic: Literal["AND", "OR"]
+    rules: list[WorkflowConditionSchema] = Field(min_length=1, max_length=10)
+
+
+WorkflowNodeType = Literal["START", "OFFICE", "STUDENT_DEPARTMENT", "END"]
+WorkflowEdgeCondition = WorkflowConditionSchema | WorkflowCompoundConditionSchema
+
+
 class WorkflowNodeInput(BaseModel):
     client_id: Annotated[NonEmptyStr, Field(max_length=64)]
-    node_type: Literal["START", "OFFICE", "END"]
+    node_type: WorkflowNodeType
     office_id: int | None = None
     pos_x: float = 0.0
     pos_y: float = 0.0
@@ -285,7 +294,7 @@ class WorkflowEdgeInput(BaseModel):
     source_client_id: Annotated[NonEmptyStr, Field(max_length=64)]
     target_client_id: Annotated[NonEmptyStr, Field(max_length=64)]
     priority: int = Field(default=0, ge=0, le=1000)
-    condition: WorkflowConditionSchema | None = None
+    condition: WorkflowEdgeCondition | None = None
 
     @model_validator(mode="after")
     def reject_self_loop(self) -> "WorkflowEdgeInput":
@@ -303,8 +312,12 @@ class WorkflowSaveRequest(BaseModel):
         client_ids = [n.client_id for n in self.nodes]
         if len(set(client_ids)) != len(client_ids):
             raise ValueError("Workflow node client_id values must be unique")
-        if not any(n.node_type == "OFFICE" for n in self.nodes):
-            raise ValueError("Workflow must include at least one OFFICE approval node")
+        if not any(
+            n.node_type in ("OFFICE", "STUDENT_DEPARTMENT") for n in self.nodes
+        ):
+            raise ValueError(
+                "Workflow must include at least one OFFICE or STUDENT_DEPARTMENT approval node"
+            )
 
         valid_ids = set(client_ids)
         seen_conditional_priorities: set[tuple[str, int]] = set()
@@ -325,7 +338,7 @@ class WorkflowNodeResponse(BaseModel):
     id: int
     office_id: int | None
     office_name: str | None
-    node_type: str
+    node_type: WorkflowNodeType
     pos_x: float
     pos_y: float
 

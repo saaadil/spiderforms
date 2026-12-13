@@ -1183,6 +1183,16 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** WorkflowCompoundConditionSchema */
+        WorkflowCompoundConditionSchema: {
+            /**
+             * Logic
+             * @enum {string}
+             */
+            logic: "AND" | "OR";
+            /** Rules */
+            rules: components["schemas"]["WorkflowConditionSchema"][];
+        };
         /** WorkflowConditionSchema */
         WorkflowConditionSchema: {
             /** Field */
@@ -1206,7 +1216,8 @@ export interface components {
              * @default 0
              */
             priority: number;
-            condition?: components["schemas"]["WorkflowConditionSchema"] | null;
+            /** Condition */
+            condition?: components["schemas"]["WorkflowConditionSchema"] | components["schemas"]["WorkflowCompoundConditionSchema"] | null;
         };
         /** WorkflowEdgeResponse */
         WorkflowEdgeResponse: {
@@ -1231,7 +1242,7 @@ export interface components {
              * Node Type
              * @enum {string}
              */
-            node_type: "START" | "OFFICE" | "END";
+            node_type: "START" | "OFFICE" | "STUDENT_DEPARTMENT" | "END";
             /** Office Id */
             office_id?: number | null;
             /**
@@ -1253,8 +1264,11 @@ export interface components {
             office_id: number | null;
             /** Office Name */
             office_name: string | null;
-            /** Node Type */
-            node_type: string;
+            /**
+             * Node Type
+             * @enum {string}
+             */
+            node_type: "START" | "OFFICE" | "STUDENT_DEPARTMENT" | "END";
             /** Pos X */
             pos_x: number;
             /** Pos Y */
