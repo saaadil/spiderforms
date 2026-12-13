@@ -49,6 +49,8 @@ const ROLE_PORTAL_META: Record<
       {
         title: "Review Inbox",
         description: "Process FIFO submissions with approve, reject, or correction actions.",
+        to: "/office/inbox",
+        actionLabel: "Open Inbox",
       },
       {
         title: "Form Builder & DAG Workflows",
@@ -59,6 +61,8 @@ const ROLE_PORTAL_META: Record<
       {
         title: "Application Archive",
         description: "Inspect issued forms and prior stages your office reviewed.",
+        to: "/office/applications",
+        actionLabel: "View Archive",
       },
     ],
   },

@@ -41,6 +41,7 @@ export interface ApplicationDetailDialogProps {
     signal?: AbortSignal
   ) => Promise<ApplicationDetailResponse>
   footerActions?: (detail: ApplicationDetailResponse) => ReactNode
+  extraContent?: (detail: ApplicationDetailResponse) => ReactNode
 }
 
 interface PreviewTarget {
@@ -86,6 +87,7 @@ export function ApplicationDetailDialog({
   queryKeyPrefix,
   fetchDetail,
   footerActions,
+  extraContent,
 }: ApplicationDetailDialogProps) {
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null)
   const [previewAsset, setPreviewAsset] = useState<PreviewAsset | null>(null)
@@ -277,6 +279,8 @@ export function ApplicationDetailDialog({
   }
 
   const detail = detailQuery.data
+  const extraSlot = detail ? extraContent?.(detail) : null
+  const footerContent = detail ? footerActions?.(detail) : null
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
@@ -549,8 +553,10 @@ export function ApplicationDetailDialog({
               )}
             </section>
 
-            {footerActions?.(detail) ? (
-              <DialogFooter>{footerActions(detail)}</DialogFooter>
+            {extraSlot}
+
+            {footerContent ? (
+              <DialogFooter>{footerContent}</DialogFooter>
             ) : null}
           </div>
         ) : null}

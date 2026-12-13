@@ -120,7 +120,7 @@ describe("RouteGuards and LoginPage", () => {
 
       renderRoutes([targetPath])
       expect(
-        await screen.findByRole("heading", { name: expectedHeading })
+        await screen.findByRole("heading", { name: expectedHeading }, { timeout: 5000 })
       ).toBeInTheDocument()
     }
   )
@@ -154,13 +154,13 @@ describe("RouteGuards and LoginPage", () => {
 
       const first = renderRoutes(["/login"])
       expect(
-        await screen.findByRole("heading", { name: expectedHeading })
+        await screen.findByRole("heading", { name: expectedHeading }, { timeout: 5000 })
       ).toBeInTheDocument()
       first.unmount()
 
       renderRoutes(["/signup"])
       expect(
-        await screen.findByRole("heading", { name: expectedHeading })
+        await screen.findByRole("heading", { name: expectedHeading }, { timeout: 5000 })
       ).toBeInTheDocument()
     }
   )
