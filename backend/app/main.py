@@ -1,7 +1,9 @@
+import re
+import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -15,6 +17,8 @@ from app.database import SessionLocal, get_db
 from app.models import User
 from app.routers import admin_router, applications_router, auth_router, forms_router
 from app.schemas import HealthResponse
+
+REQUEST_ID_PATTERN = re.compile(r"\A[A-Za-z0-9._-]{1,64}\Z")
 
 
 @asynccontextmanager
@@ -51,10 +55,25 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-Total-Count"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Request-ID"],
+    expose_headers=["Content-Disposition", "X-Total-Count", "X-Request-ID"],
 )
+
+
+@app.middleware("http")
+async def add_security_and_request_id_headers(request: Request, call_next):
+    incoming_request_id = request.headers.get("X-Request-ID")
+    if incoming_request_id and REQUEST_ID_PATTERN.fullmatch(incoming_request_id):
+        request_id = incoming_request_id
+    else:
+        request_id = uuid.uuid4().hex
+    request.state.request_id = request_id
+
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
 
 app.include_router(auth_router.router)
 app.include_router(admin_router.router)
