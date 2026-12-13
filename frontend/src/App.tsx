@@ -5,20 +5,23 @@ import { Toaster } from "sonner"
 
 import { createAppQueryClient } from "@/api/queryClient"
 import { AuthProvider } from "@/auth/AuthProvider"
+import { ErrorBoundary } from "@/components/shared/ErrorBoundary"
 import { AppRoutes } from "@/routes/AppRoutes"
 
 export function App() {
   const [queryClient] = useState(() => createAppQueryClient())
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AuthProvider>
-          <AppRoutes />
-          <Toaster position="top-right" richColors />
-        </AuthProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AuthProvider>
+            <AppRoutes />
+            <Toaster position="top-right" richColors />
+          </AuthProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ErrorBoundary>
   )
 }
 
