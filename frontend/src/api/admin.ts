@@ -1,4 +1,10 @@
 import { apiClient, extractTotalCount, unwrap } from "./client"
+import {
+  getFormDetail,
+  listForms,
+  updateFormStatus,
+  type ListFormsParams,
+} from "./forms"
 import type { paths } from "./schema"
 import type {
   AdminResetPasswordRequest,
@@ -6,21 +12,16 @@ import type {
   ApplicationDetailResponse,
   ApplicationSummaryResponse,
   CreateOfficeRequest,
-  FormDetailResponse,
-  FormStatusUpdateRequest,
-  FormSummaryResponse,
   OfficeStatusUpdateRequest,
   OfficeWithUserResponse,
   UserResponse,
   UserStatusUpdateRequest,
 } from "./types"
 
+export { getFormDetail, listForms, updateFormStatus, type ListFormsParams }
+
 export type ListAdminUsersParams = NonNullable<
   paths["/api/admin/users"]["get"]["parameters"]["query"]
->
-
-export type ListFormsParams = NonNullable<
-  paths["/api/forms"]["get"]["parameters"]["query"]
 >
 
 export type ListAdminApplicationsParams = NonNullable<
@@ -106,43 +107,6 @@ export async function updateAdminUserStatus(
   return unwrap(
     await apiClient.PATCH("/api/admin/users/{user_id}/status", {
       params: { path: { user_id: userId } },
-      body,
-    })
-  )
-}
-
-export async function listForms(
-  params: ListFormsParams = {},
-  signal?: AbortSignal
-): Promise<FormSummaryResponse[]> {
-  const query = compactQuery(params)
-  return unwrap(
-    await apiClient.GET("/api/forms", {
-      params: { query },
-      signal,
-    })
-  )
-}
-
-export async function getFormDetail(
-  formId: number,
-  signal?: AbortSignal
-): Promise<FormDetailResponse> {
-  return unwrap(
-    await apiClient.GET("/api/forms/{form_id}", {
-      params: { path: { form_id: formId } },
-      signal,
-    })
-  )
-}
-
-export async function updateFormStatus(
-  formId: number,
-  body: FormStatusUpdateRequest
-): Promise<FormDetailResponse> {
-  return unwrap(
-    await apiClient.PATCH("/api/forms/{form_id}/status", {
-      params: { path: { form_id: formId } },
       body,
     })
   )

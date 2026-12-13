@@ -1,6 +1,10 @@
+import { ArrowRight } from "lucide-react"
+import { Link } from "react-router"
+
 import type { UserRole } from "@/api/types"
 import { useAuth } from "@/auth/useAuth"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -12,6 +16,8 @@ import {
 interface PortalModule {
   title: string
   description: string
+  to?: string
+  actionLabel?: string
 }
 
 const ROLE_PORTAL_META: Record<
@@ -47,6 +53,8 @@ const ROLE_PORTAL_META: Record<
       {
         title: "Form Builder & DAG Workflows",
         description: "Design fields, conditional approval stages, and form lifecycle status.",
+        to: "/office/forms",
+        actionLabel: "Open Forms",
       },
       {
         title: "Application Archive",
@@ -145,7 +153,16 @@ export function RoleHomePage({ expectedRole }: { expectedRole: UserRole }) {
               <CardDescription>{mod.description}</CardDescription>
             </CardHeader>
             <CardContent>
-              <Badge variant="outline">Upcoming Module</Badge>
+              {mod.to ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={mod.to}>
+                    {mod.actionLabel ?? "Open"}
+                    <ArrowRight className="size-4" />
+                  </Link>
+                </Button>
+              ) : (
+                <Badge variant="outline">Upcoming Module</Badge>
+              )}
             </CardContent>
           </Card>
         ))}

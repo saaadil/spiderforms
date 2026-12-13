@@ -40,6 +40,21 @@ const AdminApplicationsPage = lazy(() =>
     default: m.AdminApplicationsPage,
   }))
 )
+const OfficeFormsPage = lazy(() =>
+  import("@/pages/office/OfficeFormsPage").then((m) => ({
+    default: m.OfficeFormsPage,
+  }))
+)
+const OfficeFormEditorPage = lazy(() =>
+  import("@/pages/office/OfficeFormEditorPage").then((m) => ({
+    default: m.OfficeFormEditorPage,
+  }))
+)
+const OfficeWorkflowPlaceholderPage = lazy(() =>
+  import("@/pages/office/OfficeWorkflowPlaceholderPage").then((m) => ({
+    default: m.OfficeWorkflowPlaceholderPage,
+  }))
+)
 
 function PageLoader({ children }: { children: ReactNode }) {
   return (
@@ -117,6 +132,38 @@ export function AppRoutes() {
             <Route
               path="/office"
               element={<RoleHomePage expectedRole="OFFICE" />}
+            />
+            <Route
+              path="/office/forms"
+              element={
+                <PageLoader>
+                  <OfficeFormsPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/office/forms/new"
+              element={
+                <PageLoader>
+                  <OfficeFormEditorPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/office/forms/:formId"
+              element={
+                <PageLoader>
+                  <OfficeFormEditorPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/office/forms/:formId/workflow"
+              element={
+                <PageLoader>
+                  <OfficeWorkflowPlaceholderPage />
+                </PageLoader>
+              }
             />
           </Route>
 

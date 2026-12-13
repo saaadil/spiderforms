@@ -65,9 +65,14 @@ function getRoleNavItems(role: string): NavItem[] {
       return [
         {
           to: "/office",
-          label: "Office Workspace",
+          label: "Workspace",
           icon: Building2,
           end: true,
+        },
+        {
+          to: "/office/forms",
+          label: "Forms",
+          icon: FileSpreadsheet,
         },
       ]
     case "STUDENT":
