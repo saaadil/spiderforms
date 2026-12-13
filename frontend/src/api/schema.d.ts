@@ -177,7 +177,7 @@ export interface paths {
         };
         /**
          * Get Admin Stats
-         * @description Return operational counts across offices, students, forms, and applications using SQL aggregates.
+         * @description Return operational KPIs, form completions, office workloads, and daily UTC trends.
          */
         get: operations["get_admin_stats_api_admin_stats_get"];
         put?: never;
@@ -663,6 +663,16 @@ export interface components {
             applications_by_status: {
                 [key: string]: number;
             };
+            /** Completed Applications */
+            completed_applications: number;
+            /** Avg Processing Time Hours */
+            avg_processing_time_hours: number | null;
+            /** Completed By Form */
+            completed_by_form: components["schemas"]["FormCompletionStat"][];
+            /** Office Stats */
+            office_stats: components["schemas"]["OfficeApplicationStat"][];
+            /** Trends */
+            trends: components["schemas"]["ApplicationTrendPoint"][];
         };
         /** ApplicationDetailResponse */
         ApplicationDetailResponse: {
@@ -765,6 +775,15 @@ export interface components {
             /** Completed At */
             completed_at: string | null;
         };
+        /** ApplicationTrendPoint */
+        ApplicationTrendPoint: {
+            /** Date */
+            date: string;
+            /** Submitted */
+            submitted: number;
+            /** Completed */
+            completed: number;
+        };
         /** Body_resubmit_student_application_api_student_applications__application_id__resubmit_post */
         Body_resubmit_student_application_api_student_applications__application_id__resubmit_post: {
             /** Answers Json */
@@ -844,6 +863,19 @@ export interface components {
              * Format: date-time
              */
             uploaded_at: string;
+        };
+        /** FormCompletionStat */
+        FormCompletionStat: {
+            /** Form Id */
+            form_id: number;
+            /** Form Title */
+            form_title: string;
+            /** Completed Count */
+            completed_count: number;
+            /** Approved Count */
+            approved_count: number;
+            /** Rejected Count */
+            rejected_count: number;
         };
         /** FormDetailResponse */
         FormDetailResponse: {
@@ -979,6 +1011,24 @@ export interface components {
             action: "APPROVE" | "REJECT" | "REQUEST_CORRECTION";
             /** Comment */
             comment?: string | null;
+        };
+        /** OfficeApplicationStat */
+        OfficeApplicationStat: {
+            /** Office Id */
+            office_id: number;
+            /** Office Name */
+            office_name: string;
+            /**
+             * Office Type
+             * @enum {string}
+             */
+            office_type: "DEPARTMENT" | "ADMIN_OFFICE";
+            /** Issued Applications */
+            issued_applications: number;
+            /** Pending Inbox */
+            pending_inbox: number;
+            /** Actions Taken */
+            actions_taken: number;
         };
         /** OfficeDropdownResponse */
         OfficeDropdownResponse: {
@@ -1473,7 +1523,9 @@ export interface operations {
     };
     get_admin_stats_api_admin_stats_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1487,6 +1539,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminStatsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -90,6 +90,8 @@ ConditionScalar = StrictBool | StrictInt | StrictFloat | StrictStr
 
 # --- Milestone 1: Auth & Admin ---
 
+OfficeType = Literal["DEPARTMENT", "ADMIN_OFFICE"]
+
 
 class StudentSignupRequest(BaseModel):
     roll_number: RollNumberStr
@@ -159,7 +161,7 @@ class OfficeWithUserResponse(BaseModel):
 
 class CreateOfficeRequest(BaseModel):
     name: Annotated[NonEmptyStr, Field(max_length=120)]
-    office_type: Literal["DEPARTMENT", "ADMIN_OFFICE"]
+    office_type: OfficeType
     email: ValidatedEmail
     full_name: Annotated[NonEmptyStr, Field(max_length=150)]
     password: str = Field(min_length=8, max_length=128)
@@ -464,6 +466,29 @@ class OfficeActionRequest(BaseModel):
 # --- Milestone 4: Admin Global Audit & Operational Stats ---
 
 
+class FormCompletionStat(BaseModel):
+    form_id: int
+    form_title: str
+    completed_count: int
+    approved_count: int
+    rejected_count: int
+
+
+class OfficeApplicationStat(BaseModel):
+    office_id: int
+    office_name: str
+    office_type: OfficeType
+    issued_applications: int
+    pending_inbox: int
+    actions_taken: int
+
+
+class ApplicationTrendPoint(BaseModel):
+    date: str
+    submitted: int
+    completed: int
+
+
 class AdminStatsResponse(BaseModel):
     total_offices: int
     active_offices: int
@@ -472,6 +497,11 @@ class AdminStatsResponse(BaseModel):
     published_forms: int
     total_applications: int
     applications_by_status: dict[str, int]
+    completed_applications: int
+    avg_processing_time_hours: float | None
+    completed_by_form: list[FormCompletionStat]
+    office_stats: list[OfficeApplicationStat]
+    trends: list[ApplicationTrendPoint]
 
 
 class HealthResponse(BaseModel):
