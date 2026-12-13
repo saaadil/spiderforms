@@ -5,6 +5,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   GraduationCap,
+  Inbox,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -70,9 +71,19 @@ function getRoleNavItems(role: string): NavItem[] {
           end: true,
         },
         {
+          to: "/office/inbox",
+          label: "Inbox",
+          icon: Inbox,
+        },
+        {
           to: "/office/forms",
           label: "Forms",
           icon: FileSpreadsheet,
+        },
+        {
+          to: "/office/applications",
+          label: "Applications",
+          icon: ClipboardList,
         },
       ]
     case "STUDENT":

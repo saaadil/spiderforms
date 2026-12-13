@@ -55,6 +55,16 @@ const OfficeWorkflowEditorPage = lazy(() =>
     default: m.OfficeWorkflowEditorPage,
   }))
 )
+const OfficeInboxPage = lazy(() =>
+  import("@/pages/office/OfficeInboxPage").then((m) => ({
+    default: m.OfficeInboxPage,
+  }))
+)
+const OfficeApplicationsPage = lazy(() =>
+  import("@/pages/office/OfficeApplicationsPage").then((m) => ({
+    default: m.OfficeApplicationsPage,
+  }))
+)
 const StudentFormsPage = lazy(() =>
   import("@/pages/student/StudentFormsPage").then((m) => ({
     default: m.StudentFormsPage,
@@ -152,6 +162,22 @@ export function AppRoutes() {
             <Route
               path="/office"
               element={<RoleHomePage expectedRole="OFFICE" />}
+            />
+            <Route
+              path="/office/inbox"
+              element={
+                <PageLoader>
+                  <OfficeInboxPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/office/applications"
+              element={
+                <PageLoader>
+                  <OfficeApplicationsPage />
+                </PageLoader>
+              }
             />
             <Route
               path="/office/forms"
