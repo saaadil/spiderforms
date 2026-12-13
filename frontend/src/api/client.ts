@@ -188,14 +188,10 @@ export function parseContentDispositionFilename(
   return null
 }
 
-export async function apiDownloadBlob(
-  path: string,
-  signal?: AbortSignal
-): Promise<{ blob: Blob; filename: string | null }> {
-  const normalizedPath = path.startsWith("http")
-    ? path
-    : `${API_BASE_URL}/${path.replace(/^\/+/, "")}`
-
+async function buildFetchHeadersAndAuth(): Promise<{
+  headers: Headers
+  sentBearer: boolean
+}> {
   const headers = new Headers()
   const token = getStoredToken()
   let sentBearer = false
@@ -203,13 +199,13 @@ export async function apiDownloadBlob(
     headers.set("Authorization", `Bearer ${token}`)
     sentBearer = true
   }
+  return { headers, sentBearer }
+}
 
-  const response = await globalThis.fetch(normalizedPath, {
-    method: "GET",
-    headers,
-    signal,
-  })
-
+async function throwIfFetchFailed(
+  response: Response,
+  sentBearer: boolean
+): Promise<void> {
   if (response.status === 401 && sentBearer) {
     unauthorizedHandler?.()
   }
@@ -228,10 +224,52 @@ export async function apiDownloadBlob(
       rawError
     )
   }
+}
+
+function normalizeApiPath(path: string): string {
+  return path.startsWith("http")
+    ? path
+    : `${API_BASE_URL}/${path.replace(/^\/+/, "")}`
+}
+
+export async function apiDownloadBlob(
+  path: string,
+  signal?: AbortSignal
+): Promise<{ blob: Blob; filename: string | null }> {
+  const normalizedPath = normalizeApiPath(path)
+  const { headers, sentBearer } = await buildFetchHeadersAndAuth()
+
+  const response = await globalThis.fetch(normalizedPath, {
+    method: "GET",
+    headers,
+    signal,
+  })
+
+  await throwIfFetchFailed(response, sentBearer)
 
   const blob = await response.blob()
   const filename = parseContentDispositionFilename(
     response.headers.get("Content-Disposition")
   )
   return { blob, filename }
+}
+
+export async function apiPostMultipart<T>(
+  path: string,
+  formData: FormData,
+  signal?: AbortSignal
+): Promise<T> {
+  const normalizedPath = normalizeApiPath(path)
+  const { headers, sentBearer } = await buildFetchHeadersAndAuth()
+  headers.delete("Content-Type")
+
+  const response = await globalThis.fetch(normalizedPath, {
+    method: "POST",
+    headers,
+    body: formData,
+    signal,
+  })
+
+  await throwIfFetchFailed(response, sentBearer)
+  return (await response.json()) as T
 }
