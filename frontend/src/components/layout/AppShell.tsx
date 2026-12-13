@@ -79,9 +79,19 @@ function getRoleNavItems(role: string): NavItem[] {
       return [
         {
           to: "/student",
-          label: "Student Portal",
+          label: "Workspace",
           icon: GraduationCap,
           end: true,
+        },
+        {
+          to: "/student/forms",
+          label: "Available Forms",
+          icon: FileSpreadsheet,
+        },
+        {
+          to: "/student/applications",
+          label: "My Applications",
+          icon: ClipboardList,
         },
       ]
     default:

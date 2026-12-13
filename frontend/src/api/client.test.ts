@@ -5,6 +5,7 @@ import {
   TOKEN_STORAGE_KEY,
   apiClient,
   apiDownloadBlob,
+  apiPostMultipart,
   clearStoredToken,
   extractErrorDetail,
   extractTotalCount,
@@ -188,5 +189,51 @@ describe("api client utilities", () => {
     )
     await apiDownloadBlob("/api/documents/7/download?inline=true", controller.signal)
     expect(fetchSpy.mock.calls[3]?.[1]?.signal).toBe(controller.signal)
+  })
+
+  it("apiPostMultipart sends Bearer, omits Content-Type, triggers onUnauthorized on 401, and throws ApiError", async () => {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, "multipart-token")
+    const onUnauthorized = vi.fn()
+    registerUnauthorizedHandler(onUnauthorized)
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ id: 42, status: "IN_PROGRESS" }, 201))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Invalid attachment" }, 400))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Token revoked" }, 401))
+
+    const fd = new FormData()
+    fd.append("answers_json", '{"amount":100}')
+
+    const created = await apiPostMultipart<{ id: number; status: string }>(
+      "/api/student/forms/3/submit",
+      fd
+    )
+    expect(created).toEqual({ id: 42, status: "IN_PROGRESS" })
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+      `${API_BASE_URL}/api/student/forms/3/submit`
+    )
+    const sentInit = fetchSpy.mock.calls[0]?.[1]
+    expect(sentInit?.method).toBe("POST")
+    expect(sentInit?.body).toBe(fd)
+    const sentHeaders = new Headers(sentInit?.headers)
+    expect(sentHeaders.get("Authorization")).toBe("Bearer multipart-token")
+    expect(sentHeaders.has("Content-Type")).toBe(false)
+
+    await expect(
+      apiPostMultipart("/api/student/forms/3/submit", fd)
+    ).rejects.toMatchObject({
+      status: 400,
+      detail: "Invalid attachment",
+    })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+
+    await expect(
+      apiPostMultipart("/api/student/forms/3/submit", fd)
+    ).rejects.toMatchObject({
+      status: 401,
+      detail: "Token revoked",
+    })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
 })

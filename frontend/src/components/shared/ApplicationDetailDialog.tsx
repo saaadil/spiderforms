@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import {
   AlertCircle,
@@ -25,6 +25,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -39,6 +40,7 @@ export interface ApplicationDetailDialogProps {
     id: number,
     signal?: AbortSignal
   ) => Promise<ApplicationDetailResponse>
+  footerActions?: (detail: ApplicationDetailResponse) => ReactNode
 }
 
 interface PreviewTarget {
@@ -83,6 +85,7 @@ export function ApplicationDetailDialog({
   onOpenChange,
   queryKeyPrefix,
   fetchDetail,
+  footerActions,
 }: ApplicationDetailDialogProps) {
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null)
   const [previewAsset, setPreviewAsset] = useState<PreviewAsset | null>(null)
@@ -545,6 +548,10 @@ export function ApplicationDetailDialog({
                 </ol>
               )}
             </section>
+
+            {footerActions?.(detail) ? (
+              <DialogFooter>{footerActions(detail)}</DialogFooter>
+            ) : null}
           </div>
         ) : null}
       </DialogContent>
