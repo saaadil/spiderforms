@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Building2, Loader2, Plus } from "lucide-react"
+import { AlertCircle, Building2, Loader2, Plus, Trash2 } from "lucide-react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
 import { z } from "zod"
 
 import {
   createAdminOffice,
+  deleteAdminOffice,
   listAdminOffices,
   updateAdminOfficeStatus,
 } from "@/api/admin"
@@ -104,6 +105,9 @@ export function AdminOfficesPage() {
   const [activatingOfficeId, setActivatingOfficeId] = useState<number | null>(
     null
   )
+  const [deleteTarget, setDeleteTarget] =
+    useState<OfficeWithUserResponse | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const officesQuery = useQuery({
     queryKey: ["admin", "offices"],
@@ -173,6 +177,26 @@ export function AdminOfficesPage() {
     },
   })
 
+  const deleteMutation = useMutation({
+    mutationFn: ({ officeId }: { officeId: number; name: string }) =>
+      deleteAdminOffice(officeId),
+    onSuccess: async (_data, variables) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin", "offices"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "users"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "stats"] }),
+      ])
+      toast.success(`Office "${variables.name}" removed.`)
+      setDeleteError(null)
+      setDeleteTarget(null)
+    },
+    onError: (err: unknown) => {
+      const message = getErrorMessage(err, "Failed to remove office.")
+      setDeleteError(message)
+      toast.error(message)
+    },
+  })
+
   const filteredOffices = useMemo(() => {
     const list = officesQuery.data ?? []
     const q = searchTerm.trim().toLowerCase()
@@ -219,6 +243,11 @@ export function AdminOfficesPage() {
     setDeactivateTarget(office)
   }
 
+  function handleOpenDelete(office: OfficeWithUserResponse) {
+    setDeleteError(null)
+    setDeleteTarget(office)
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -259,9 +288,9 @@ export function AdminOfficesPage() {
             Institutional Offices ({filteredOffices.length})
           </CardTitle>
           <CardDescription>
-            Deactivating an office blocks officer login and prevents use in new
-            workflows. Offices referenced by published forms cannot be
-            deactivated.
+            Unreferenced offices can be removed permanently; offices referenced
+            by students, forms, workflows, or audit history must be deactivated
+            instead.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -377,33 +406,45 @@ export function AdminOfficesPage() {
                         {formatDateTime(office.created_at)}
                       </TableCell>
                       <TableCell className="text-right">
-                        {office.is_active ? (
+                        <div className="flex justify-end gap-2">
+                          {office.is_active ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleOpenDeactivate(office)}
+                            >
+                              Deactivate
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={
+                                statusMutation.isPending &&
+                                activatingOfficeId === office.id
+                              }
+                              onClick={() => handleActivate(office)}
+                            >
+                              {statusMutation.isPending &&
+                              activatingOfficeId === office.id ? (
+                                <Loader2 className="size-4 animate-spin" />
+                              ) : null}
+                              Activate
+                            </Button>
+                          )}
                           <Button
                             type="button"
-                            variant="outline"
+                            variant="destructive"
                             size="sm"
-                            onClick={() => handleOpenDeactivate(office)}
+                            aria-label={`Remove ${office.name}`}
+                            onClick={() => handleOpenDelete(office)}
                           >
-                            Deactivate
+                            <Trash2 className="size-3.5" />
+                            Remove
                           </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={
-                              statusMutation.isPending &&
-                              activatingOfficeId === office.id
-                            }
-                            onClick={() => handleActivate(office)}
-                          >
-                            {statusMutation.isPending &&
-                            activatingOfficeId === office.id ? (
-                              <Loader2 className="size-4 animate-spin" />
-                            ) : null}
-                            Activate
-                          </Button>
-                        )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))
@@ -607,6 +648,72 @@ export function AdminOfficesPage() {
                 <Loader2 className="size-4 animate-spin" />
               ) : null}
               Confirm Deactivation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setDeleteTarget(null)
+            setDeleteError(null)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remove Office</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to permanently remove{" "}
+              <span className="font-medium text-foreground">
+                {deleteTarget?.name}
+              </span>{" "}
+              and its linked officer account? Unreferenced offices are deleted;
+              referenced offices must be deactivated instead to preserve audit
+              integrity.
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError ? (
+            <div
+              className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+              role="alert"
+            >
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{deleteError}</span>
+            </div>
+          ) : null}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeleteTarget(null)
+                setDeleteError(null)
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => {
+                if (!deleteTarget) return
+                setDeleteError(null)
+                deleteMutation.mutate({
+                  officeId: deleteTarget.id,
+                  name: deleteTarget.name,
+                })
+              }}
+            >
+              {deleteMutation.isPending ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : null}
+              Confirm Removal
             </Button>
           </DialogFooter>
         </DialogContent>

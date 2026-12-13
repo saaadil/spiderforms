@@ -242,4 +242,67 @@ describe("AdminOfficesPage", () => {
       )
     })
   })
+
+  it("handles 409 removal conflict and permanently removes unreferenced offices", async () => {
+    setStoredToken("admin-token")
+    let officesState = [...INITIAL_OFFICES]
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input as Request
+      const url = new URL(req.url)
+
+      if (url.pathname === "/api/admin/offices" && req.method === "GET") {
+        return jsonResponse(officesState, 200)
+      }
+
+      if (url.pathname === "/api/admin/offices/1" && req.method === "DELETE") {
+        return jsonResponse(
+          {
+            detail:
+              "Cannot delete office because it is referenced by existing students, forms, workflows, or applications. Deactivate the office instead to preserve audit integrity.",
+          },
+          409
+        )
+      }
+
+      if (url.pathname === "/api/admin/offices/2" && req.method === "DELETE") {
+        officesState = officesState.filter((o) => o.id !== 2)
+        return new Response(null, { status: 204 })
+      }
+
+      return jsonResponse({ detail: "Unhandled" }, 404)
+    })
+
+    const user = userEvent.setup()
+    renderOfficesPage()
+
+    expect(await screen.findByText("Computer Science")).toBeInTheDocument()
+
+    // Referenced office -> 409 alert inside Remove Office dialog, row stays in list
+    await user.click(
+      screen.getByRole("button", { name: "Remove Computer Science" })
+    )
+    expect(
+      await screen.findByRole("heading", { name: "Remove Office" })
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Confirm Removal" }))
+    expect(
+      await screen.findByText(/Deactivate the office instead/i)
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(screen.getByText("Computer Science")).toBeInTheDocument()
+
+    // Unreferenced office -> 204 removes row after list invalidation
+    await user.click(
+      screen.getByRole("button", { name: "Remove Accounts Office" })
+    )
+    await user.click(screen.getByRole("button", { name: "Confirm Removal" }))
+
+    await waitFor(() => {
+      expect(screen.queryByText("Accounts Office")).not.toBeInTheDocument()
+    })
+    expect(screen.getByText("Computer Science")).toBeInTheDocument()
+  })
 })

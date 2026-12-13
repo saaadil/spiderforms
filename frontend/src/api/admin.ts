@@ -79,6 +79,14 @@ export async function updateAdminOfficeStatus(
   )
 }
 
+export async function deleteAdminOffice(officeId: number): Promise<void> {
+  unwrap(
+    await apiClient.DELETE("/api/admin/offices/{office_id}", {
+      params: { path: { office_id: officeId } },
+    })
+  )
+}
+
 export async function listAdminUsers(
   params: ListAdminUsersParams = {},
   signal?: AbortSignal
