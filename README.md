@@ -191,6 +191,20 @@ Running `app.seed_demo` populates 6 institutional offices, 6 students across Yea
 - `MASTER_KEK` does not yet include an automated online background re-wrapping worker (`kek_version` column) for zero-downtime key rotation.
 - Email/SMTP notifications are out of scope; review status changes appear immediately inside Student Tracker and Office Inbox portals.
 
+## Screenshots
+
+### Admin Analytics Dashboard
+![Admin Analytics Dashboard](docs/screenshots/01-admin-analytics.png)
+
+### Visual DAG Workflow Designer (`STUDENT_DEPARTMENT` Dynamic Routing)
+![Visual DAG Workflow Designer](docs/screenshots/02-workflow-dag-editor.png)
+
+### Student Application Tracker
+![Student Application Tracker](docs/screenshots/03-student-tracker.png)
+
+### Office Inbox & Inline AES-256-GCM Decrypted PDF Preview
+![Office Inbox and PDF Preview](docs/screenshots/04-office-inbox-pdf-preview.png)
+
 ## Verification & CI Commands
 
 ### Backend (`backend/`)
