@@ -166,6 +166,19 @@ def update_office_status(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot deactivate an office referenced by a published form workflow",
             )
+        inflight_ref = db.scalar(
+            select(Application.id)
+            .where(
+                Application.current_office_id == office.id,
+                Application.status.in_(("IN_PROGRESS", "CORRECTION_REQUIRED")),
+            )
+            .limit(1)
+        )
+        if inflight_ref is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot deactivate an office with pending or in-flight applications",
+            )
 
     office_user = db.scalar(
         select(User)
@@ -289,13 +302,12 @@ def get_admin_stats(
     issued_by_office = {int(office_id): int(cnt) for office_id, cnt in issued_rows}
 
     pending_rows = db.execute(
-        select(WorkflowNode.office_id, func.count(Application.id))
-        .join(WorkflowNode, Application.current_node_id == WorkflowNode.id)
+        select(Application.current_office_id, func.count(Application.id))
         .where(
             Application.status == "IN_PROGRESS",
-            WorkflowNode.office_id.is_not(None),
+            Application.current_office_id.is_not(None),
         )
-        .group_by(WorkflowNode.office_id)
+        .group_by(Application.current_office_id)
     ).all()
     pending_by_office = {
         int(office_id): int(cnt)

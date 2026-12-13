@@ -106,9 +106,22 @@ def _validate_conditions_against_schema(
 ) -> None:
     field_map = {f["id"]: f for f in fields_schema}
 
+    leaf_conditions: list[dict] = []
     for cond in conditions:
         if cond is None:
             continue
+        if "rules" in cond:
+            rules = cond.get("rules")
+            if not isinstance(rules, list) or len(rules) == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Compound condition must define at least one rule",
+                )
+            leaf_conditions.extend(rules)
+        else:
+            leaf_conditions.append(cond)
+
+    for cond in leaf_conditions:
 
         field_key = cond["field"]
         op = cond["op"]
@@ -550,10 +563,10 @@ def publish_form(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Form must define a valid approval workflow before publishing",
         )
-    if not any(n.node_type == "OFFICE" for n in nodes):
+    if not any(n.node_type in ("OFFICE", "STUDENT_DEPARTMENT") for n in nodes):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Workflow must include at least one OFFICE approval node",
+            detail="Workflow must include at least one OFFICE or STUDENT_DEPARTMENT approval node",
         )
 
     referenced_offices = {

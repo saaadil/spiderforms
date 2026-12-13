@@ -4,7 +4,13 @@ import {
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react"
-import { AlertTriangle, Building2, Flag, Play } from "lucide-react"
+import {
+  AlertTriangle,
+  Building2,
+  Flag,
+  GraduationCap,
+  Play,
+} from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { cn } from "cn"
@@ -73,7 +79,7 @@ export function OfficeWorkflowNode({
       />
       <div className="space-y-1.5">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
             <Building2 className="size-4 shrink-0 text-primary" />
             <p className="truncate text-sm font-medium">{title}</p>
           </div>
@@ -110,6 +116,55 @@ export function OfficeWorkflowNode({
   )
 }
 
+export function StudentDepartmentWorkflowNode({
+  data,
+  selected,
+}: NodeProps<WorkflowFlowNode>) {
+  return (
+    <div
+      className={cn(
+        "min-w-[220px] max-w-[260px] rounded-lg border-2 border-violet-500/40 bg-violet-500/10 px-3.5 py-2.5 text-foreground shadow-sm",
+        selected && "ring-2 ring-violet-500",
+        data.hasError && "border-destructive ring-1 ring-destructive/50"
+      )}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!size-3 !border-2 !border-background !bg-violet-600"
+      />
+      <div className="space-y-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <GraduationCap className="size-4 shrink-0 text-violet-600 dark:text-violet-400" />
+            <p className="truncate text-sm font-medium">
+              Student&apos;s Department
+            </p>
+          </div>
+          {data.hasError ? (
+            <AlertTriangle
+              className="size-4 shrink-0 text-destructive"
+              aria-label="Stage has validation issue"
+            />
+          ) : null}
+        </div>
+
+        <Badge
+          variant="outline"
+          className="border-violet-500/40 bg-violet-500/10 text-[10px] text-violet-700 dark:text-violet-300"
+        >
+          Dynamic · Student Dept
+        </Badge>
+      </div>
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!size-3 !border-2 !border-background !bg-violet-600"
+      />
+    </div>
+  )
+}
+
 export function EndWorkflowNode({ selected }: NodeProps<WorkflowFlowNode>) {
   return (
     <div
@@ -139,5 +194,6 @@ export function EndWorkflowNode({ selected }: NodeProps<WorkflowFlowNode>) {
 export const workflowNodeTypes: NodeTypes = {
   START: StartWorkflowNode,
   OFFICE: OfficeWorkflowNode,
+  STUDENT_DEPARTMENT: StudentDepartmentWorkflowNode,
   END: EndWorkflowNode,
 }

@@ -34,6 +34,8 @@ export type WorkflowEdgeInput = Schemas["WorkflowEdgeInput"]
 export type WorkflowEdgeResponse = Schemas["WorkflowEdgeResponse"]
 export type WorkflowSaveRequest = Schemas["WorkflowSaveRequest"]
 export type WorkflowConditionSchema = Schemas["WorkflowConditionSchema"]
+export type WorkflowCompoundConditionSchema =
+  Schemas["WorkflowCompoundConditionSchema"]
 export type StudentFormSummaryResponse = Schemas["StudentFormSummaryResponse"]
 export type StudentFormDetailResponse = Schemas["StudentFormDetailResponse"]
 export type ApplicationSummaryResponse = Schemas["ApplicationSummaryResponse"]

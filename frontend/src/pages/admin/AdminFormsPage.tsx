@@ -54,6 +54,15 @@ import { formatDateTime, getErrorMessage } from "@/lib/format"
 
 function formatWorkflowCondition(condition: Record<string, unknown> | null): string {
   if (!condition) return "Default / Fallback"
+  if (Array.isArray(condition.rules)) {
+    const logic = condition.logic === "OR" ? "OR" : "AND"
+    const parts = condition.rules
+      .filter((rule): rule is Record<string, unknown> =>
+        Boolean(rule && typeof rule === "object")
+      )
+      .map((rule) => formatWorkflowCondition(rule))
+    return parts.length > 0 ? parts.join(` ${logic} `) : "Invalid Condition"
+  }
   const field = typeof condition.field === "string" ? condition.field : "field"
   const op = typeof condition.op === "string" ? condition.op : "=="
   const value = condition.value
@@ -171,6 +180,8 @@ export function AdminFormsPage() {
         map.set(node.id, "START")
       } else if (node.node_type === "END") {
         map.set(node.id, "END")
+      } else if (node.node_type === "STUDENT_DEPARTMENT") {
+        map.set(node.id, "Student's Department (Dynamic)")
       } else {
         map.set(
           node.id,
