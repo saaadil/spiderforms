@@ -69,14 +69,20 @@ const ROLE_PORTAL_META: Record<
       {
         title: "Available Forms",
         description: "Browse active forms tailored to your department and academic year.",
+        to: "/student/forms",
+        actionLabel: "Browse Forms",
       },
       {
         title: "Application Tracking",
         description: "Monitor live workflow stages, office comments, and timeline history.",
+        to: "/student/applications",
+        actionLabel: "My Applications",
       },
       {
         title: "Resubmissions & Downloads",
         description: "Respond to correction requests and retrieve encrypted attachments.",
+        to: "/student/applications",
+        actionLabel: "View Submissions",
       },
     ],
   },

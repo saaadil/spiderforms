@@ -55,6 +55,26 @@ const OfficeWorkflowEditorPage = lazy(() =>
     default: m.OfficeWorkflowEditorPage,
   }))
 )
+const StudentFormsPage = lazy(() =>
+  import("@/pages/student/StudentFormsPage").then((m) => ({
+    default: m.StudentFormsPage,
+  }))
+)
+const StudentFormSubmitPage = lazy(() =>
+  import("@/pages/student/StudentFormSubmitPage").then((m) => ({
+    default: m.StudentFormSubmitPage,
+  }))
+)
+const StudentApplicationsPage = lazy(() =>
+  import("@/pages/student/StudentApplicationsPage").then((m) => ({
+    default: m.StudentApplicationsPage,
+  }))
+)
+const StudentResubmitPage = lazy(() =>
+  import("@/pages/student/StudentResubmitPage").then((m) => ({
+    default: m.StudentResubmitPage,
+  }))
+)
 
 function PageLoader({ children }: { children: ReactNode }) {
   return (
@@ -171,6 +191,38 @@ export function AppRoutes() {
             <Route
               path="/student"
               element={<RoleHomePage expectedRole="STUDENT" />}
+            />
+            <Route
+              path="/student/forms"
+              element={
+                <PageLoader>
+                  <StudentFormsPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/student/forms/:formId"
+              element={
+                <PageLoader>
+                  <StudentFormSubmitPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/student/applications"
+              element={
+                <PageLoader>
+                  <StudentApplicationsPage />
+                </PageLoader>
+              }
+            />
+            <Route
+              path="/student/applications/:applicationId/resubmit"
+              element={
+                <PageLoader>
+                  <StudentResubmitPage />
+                </PageLoader>
+              }
             />
           </Route>
         </Route>
