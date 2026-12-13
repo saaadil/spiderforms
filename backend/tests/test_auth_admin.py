@@ -12,7 +12,15 @@ from sqlalchemy.orm import Session
 from app.config import Settings, settings
 from app.crypto import decrypt_stored_file, encrypt_and_save_file, verify_master_kek
 from app.main import app, lifespan
-from app.models import Office, User
+from app.models import (
+    Application,
+    ApplicationHistory,
+    Form,
+    Office,
+    User,
+    WorkflowEdge,
+    WorkflowNode,
+)
 
 
 def test_config_cors_and_resolved_upload_dir():
@@ -478,3 +486,242 @@ def test_patch_office_status_blocks_published_workflow_reference(
     assert r_ok.status_code == 200
     assert r_ok.json()["is_active"] is False
     assert r_ok.json()["office_user"]["is_active"] is False
+
+
+def test_delete_office_unreferenced_succeeds_and_rbac_enforced(
+    client: TestClient,
+    db_session: Session,
+    admin_headers: dict[str, str],
+    office_factory,
+    student_bundle,
+):
+    unreferenced, unref_user, unref_headers = office_factory(
+        name=f"Disposable Office {uuid4().hex[:6]}",
+        office_type="ADMIN_OFFICE",
+    )
+    _, student_headers = student_bundle
+
+    # Unauthenticated and non-admin callers blocked
+    assert client.delete(f"/api/admin/offices/{unreferenced.id}").status_code == 401
+    assert (
+        client.delete(
+            f"/api/admin/offices/{unreferenced.id}", headers=student_headers
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/admin/offices/{unreferenced.id}", headers=unref_headers
+        ).status_code
+        == 403
+    )
+
+    # Non-existent office returns 404
+    assert (
+        client.delete("/api/admin/offices/9999999", headers=admin_headers).status_code
+        == 404
+    )
+
+    unref_email = unref_user.email
+    unref_user_id = unref_user.id
+    unref_id = unreferenced.id
+
+    r_del = client.delete(f"/api/admin/offices/{unref_id}", headers=admin_headers)
+    assert r_del.status_code == 204
+    assert r_del.content == b""
+
+    db_session.expire_all()
+    assert db_session.get(Office, unref_id) is None
+    assert db_session.get(User, unref_user_id) is None
+
+    # Subsequent login fails (401) and second DELETE returns 404
+    assert (
+        client.post(
+            "/api/auth/login",
+            json={"identifier": unref_email, "password": "officepass123"},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.delete(f"/api/admin/offices/{unref_id}", headers=admin_headers).status_code
+        == 404
+    )
+
+
+def test_delete_office_returns_409_across_all_reference_paths(
+    client: TestClient,
+    db_session: Session,
+    admin_headers: dict[str, str],
+    office_factory,
+    student_factory,
+):
+    issuer, issuer_user, _ = office_factory(
+        name=f"Issuer {uuid4().hex[:6]}", office_type="ADMIN_OFFICE"
+    )
+
+    # 1. Referenced by student (User.department_id)
+    dept_with_student, _, _ = office_factory(
+        name=f"Dept Student Ref {uuid4().hex[:6]}", office_type="DEPARTMENT"
+    )
+    student_in_dept, _ = student_factory(department_id=dept_with_student.id)
+    r1 = client.delete(
+        f"/api/admin/offices/{dept_with_student.id}", headers=admin_headers
+    )
+    assert r1.status_code == 409
+    assert "deactivate" in r1.json()["detail"].lower()
+
+    # 2. Referenced by Form.issued_by_office_id
+    # Create a form issued by issuer
+    form_issued = Form(
+        title="Audit Form",
+        issued_by_office_id=issuer.id,
+        fields_schema=[{"id": "q", "label": "Q", "type": "text", "required": True}],
+        is_published=False,
+    )
+    db_session.add(form_issued)
+    db_session.flush()
+
+    r2 = client.delete(f"/api/admin/offices/{issuer.id}", headers=admin_headers)
+    assert r2.status_code == 409
+
+    # 3. Referenced by Form.target_departments
+    dept_targeted, _, _ = office_factory(
+        name=f"Dept Targeted {uuid4().hex[:6]}", office_type="DEPARTMENT"
+    )
+    other_dept, _, _ = office_factory(
+        name=f"Other Dept {uuid4().hex[:6]}", office_type="DEPARTMENT"
+    )
+    form_targeted = Form(
+        title="Targeted Form",
+        issued_by_office_id=issuer.id,
+        fields_schema=[],
+        target_departments=[other_dept.id, dept_targeted.id],
+    )
+    db_session.add(form_targeted)
+    db_session.flush()
+
+    r3 = client.delete(f"/api/admin/offices/{dept_targeted.id}", headers=admin_headers)
+    assert r3.status_code == 409
+
+    # 4. Referenced by WorkflowNode.office_id
+    stage_office, _, _ = office_factory(
+        name=f"Stage Office {uuid4().hex[:6]}", office_type="ADMIN_OFFICE"
+    )
+    n_start = WorkflowNode(form_id=form_issued.id, node_type="START", office_id=None)
+    n_stage = WorkflowNode(
+        form_id=form_issued.id, node_type="OFFICE", office_id=stage_office.id
+    )
+    n_end = WorkflowNode(form_id=form_issued.id, node_type="END", office_id=None)
+    db_session.add_all([n_start, n_stage, n_end])
+    db_session.flush()
+
+    r4 = client.delete(f"/api/admin/offices/{stage_office.id}", headers=admin_headers)
+    assert r4.status_code == 409
+
+    # 5a. Referenced by WorkflowEdge.condition (leaf student.department_id == id)
+    dept_leaf_cond, _, _ = office_factory(
+        name=f"Dept Leaf Cond {uuid4().hex[:6]}", office_type="DEPARTMENT"
+    )
+    e_leaf = WorkflowEdge(
+        form_id=form_issued.id,
+        source_node_id=n_start.id,
+        target_node_id=n_stage.id,
+        priority=1,
+        condition={"field": "student.department_id", "op": "==", "value": dept_leaf_cond.id},
+    )
+    db_session.add(e_leaf)
+    db_session.flush()
+
+    r5a = client.delete(
+        f"/api/admin/offices/{dept_leaf_cond.id}", headers=admin_headers
+    )
+    assert r5a.status_code == 409
+
+    # 5b. Referenced by WorkflowEdge.condition (compound rules with student.department_id in list)
+    dept_compound_cond, _, _ = office_factory(
+        name=f"Dept Compound Cond {uuid4().hex[:6]}", office_type="DEPARTMENT"
+    )
+    e_comp = WorkflowEdge(
+        form_id=form_issued.id,
+        source_node_id=n_stage.id,
+        target_node_id=n_end.id,
+        priority=1,
+        condition={
+            "logic": "OR",
+            "rules": [
+                {"field": "student.academic_year", "op": "==", "value": 1},
+                {
+                    "field": "student.department_id",
+                    "op": "in",
+                    "value": [other_dept.id, dept_compound_cond.id],
+                },
+            ],
+        },
+    )
+    db_session.add(e_comp)
+    db_session.flush()
+
+    r5b = client.delete(
+        f"/api/admin/offices/{dept_compound_cond.id}", headers=admin_headers
+    )
+    assert r5b.status_code == 409
+
+    # 6. Referenced by Application.current_office_id
+    app_current_office, _, _ = office_factory(
+        name=f"App Current Office {uuid4().hex[:6]}", office_type="DEPARTMENT"
+    )
+    app_inflight = Application(
+        form_id=form_issued.id,
+        student_id=student_in_dept.id,
+        answers={"q": "x"},
+        status="IN_PROGRESS",
+        current_node_id=n_stage.id,
+        current_office_id=app_current_office.id,
+    )
+    db_session.add(app_inflight)
+    db_session.flush()
+
+    r6 = client.delete(
+        f"/api/admin/offices/{app_current_office.id}", headers=admin_headers
+    )
+    assert r6.status_code == 409
+
+    # 7a. Referenced by ApplicationHistory.stage_office_id
+    hist_stage_office, _, _ = office_factory(
+        name=f"Hist Stage Office {uuid4().hex[:6]}", office_type="ADMIN_OFFICE"
+    )
+    db_session.add(
+        ApplicationHistory(
+            application_id=app_inflight.id,
+            actor_user_id=issuer_user.id,
+            stage_office_id=hist_stage_office.id,
+            action="APPROVED",
+            comment="Stage passed",
+        )
+    )
+    db_session.flush()
+
+    r7a = client.delete(
+        f"/api/admin/offices/{hist_stage_office.id}", headers=admin_headers
+    )
+    assert r7a.status_code == 409
+
+    # 7b. Referenced by ApplicationHistory.actor_user_id matching linked office user
+    hist_actor_office, hist_actor_user, _ = office_factory(
+        name=f"Hist Actor Office {uuid4().hex[:6]}", office_type="ADMIN_OFFICE"
+    )
+    db_session.add(
+        ApplicationHistory(
+            application_id=app_inflight.id,
+            actor_user_id=hist_actor_user.id,
+            stage_office_id=None,
+            action="APPROVED",
+            comment="Acted without stage_office_id",
+        )
+    )
+    db_session.commit()
+
+    r7b = client.delete(
+        f"/api/admin/offices/{hist_actor_office.id}", headers=admin_headers
+    )
+    assert r7b.status_code == 409

@@ -8,7 +8,15 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password, require_roles
 from app.database import get_db
-from app.models import Application, ApplicationHistory, Form, Office, User, WorkflowNode
+from app.models import (
+    Application,
+    ApplicationHistory,
+    Form,
+    Office,
+    User,
+    WorkflowEdge,
+    WorkflowNode,
+)
 from app.schemas import (
     AdminResetPasswordRequest,
     AdminStatsResponse,
@@ -198,6 +206,145 @@ def update_office_status(
     if office_user is not None:
         db.refresh(office_user)
     return _to_office_with_user(office, office_user)
+
+
+def _edge_condition_references_office(
+    condition: dict | None, office_id: int
+) -> bool:
+    """Return True if a leaf or compound condition targets student.department_id for office_id."""
+    if not isinstance(condition, dict):
+        return False
+    rules = condition.get("rules") if "rules" in condition else [condition]
+    if not isinstance(rules, list):
+        return False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if rule.get("field") != "student.department_id":
+            continue
+        val = rule.get("value")
+        if isinstance(val, list):
+            if any(
+                isinstance(item, int) and not isinstance(item, bool) and item == office_id
+                for item in val
+            ):
+                return True
+        elif isinstance(val, int) and not isinstance(val, bool) and val == office_id:
+            return True
+    return False
+
+
+def _has_office_references(
+    db: Session, office_id: int, office_user_ids: list[int]
+) -> bool:
+    """Return True if any student, form, workflow, application, or history row references this office."""
+    if (
+        db.scalar(select(User.id).where(User.department_id == office_id).limit(1))
+        is not None
+    ):
+        return True
+    if (
+        db.scalar(select(Form.id).where(Form.issued_by_office_id == office_id).limit(1))
+        is not None
+    ):
+        return True
+    if (
+        db.scalar(
+            select(Form.id)
+            .where(
+                Form.target_departments.is_not(None),
+                Form.target_departments.contains([office_id]),
+            )
+            .limit(1)
+        )
+        is not None
+    ):
+        return True
+    if (
+        db.scalar(
+            select(WorkflowNode.id).where(WorkflowNode.office_id == office_id).limit(1)
+        )
+        is not None
+    ):
+        return True
+
+    cond_edges = db.scalars(
+        select(WorkflowEdge.condition).where(WorkflowEdge.condition.is_not(None))
+    ).all()
+    if any(_edge_condition_references_office(cond, office_id) for cond in cond_edges):
+        return True
+
+    if (
+        db.scalar(
+            select(Application.id)
+            .where(Application.current_office_id == office_id)
+            .limit(1)
+        )
+        is not None
+    ):
+        return True
+
+    history_filters = [ApplicationHistory.stage_office_id == office_id]
+    if office_user_ids:
+        history_filters.append(ApplicationHistory.actor_user_id.in_(office_user_ids))
+    if (
+        db.scalar(select(ApplicationHistory.id).where(or_(*history_filters)).limit(1))
+        is not None
+    ):
+        return True
+
+    return False
+
+
+@router.delete("/offices/{office_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_office(
+    office_id: int,
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Hard-delete an unreferenced office and its linked OFFICE user, or return 409."""
+    conflict_detail = (
+        "Cannot delete office because it is referenced by existing students, forms, "
+        "workflows, or applications. Deactivate the office instead to preserve audit integrity."
+    )
+
+    office = db.scalar(select(Office).where(Office.id == office_id).with_for_update())
+    if office is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Office not found",
+        )
+
+    office_users = list(
+        db.scalars(
+            select(User)
+            .where(User.office_id == office.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    office_user_ids = [u.id for u in office_users]
+
+    if _has_office_references(db, office.id, office_user_ids):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=conflict_detail,
+        )
+
+    try:
+        for office_user in office_users:
+            db.delete(office_user)
+        db.flush()
+        db.delete(office)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=conflict_detail,
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/stats", response_model=AdminStatsResponse)
