@@ -73,6 +73,8 @@ async def add_security_and_request_id_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    if response.status_code in (401, 403) or request.url.path.startswith("/api/auth"):
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 app.include_router(auth_router.router)

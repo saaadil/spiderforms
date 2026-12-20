@@ -173,3 +173,29 @@ def test_cors_preflight_methods_headers_and_expose_request_id(client: TestClient
         if h.strip()
     }
     assert {"content-disposition", "x-total-count", "x-request-id"}.issubset(exposed)
+
+
+def test_auth_and_unauthorized_responses_enforce_no_store(client):
+    """401/403 and /api/auth/* error responses must never be cached."""
+    r_bad_token = client.get(
+        "/api/auth/me",
+        headers={"Authorization": "Bearer invalid.jwt.token"},
+    )
+    assert r_bad_token.status_code == 401
+    assert r_bad_token.headers.get("cache-control") == "no-store"
+    assert r_bad_token.headers.get_list("x-content-type-options") == ["nosniff"]
+
+    r_missing = client.get("/api/auth/me")
+    assert r_missing.status_code in (401, 403)
+    assert r_missing.headers.get("cache-control") == "no-store"
+
+    r_admin_unauth = client.get(
+        "/api/admin/offices",
+        headers={"Authorization": "Bearer invalid.jwt.token"},
+    )
+    assert r_admin_unauth.status_code == 401
+    assert r_admin_unauth.headers.get("cache-control") == "no-store"
+
+    r_auth_validation = client.post("/api/auth/login", json={})
+    assert r_auth_validation.status_code == 422
+    assert r_auth_validation.headers.get("cache-control") == "no-store"

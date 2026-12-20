@@ -56,7 +56,7 @@ const changePasswordSchema = z
 type ChangePasswordValues = z.infer<typeof changePasswordSchema>
 
 export function AccountSecurityPage() {
-  const { setSession, logoutAll } = useAuth()
+  const { user, setSession, logoutAll } = useAuth()
   const navigate = useNavigate()
   const [serverError, setServerError] = useState<string | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -133,6 +133,14 @@ export function AccountSecurityPage() {
           </CardHeader>
 
           <form onSubmit={handleSubmit(onChangePasswordSubmit)} noValidate>
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value={user?.email ?? ""}
+              readOnly
+              hidden
+            />
             <CardContent className="space-y-4">
               {serverError && (
                 <div
