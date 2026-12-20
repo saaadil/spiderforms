@@ -2,6 +2,34 @@
 
 SpiderForms is a campus digital forms and multi-stage conditional approval workflow platform built with FastAPI, PostgreSQL 18, React 19, and TypeScript. Administrative and academic offices build custom dynamic forms and visual approval DAGs, students submit encrypted forms and track reviews in real time, and administrators govern offices, users, audit trails, and analytics.
 
+## Live Demo
+
+**URL:** https://172.198.58.107.sslip.io
+
+> **Public Sandbox Notice:** This instance runs on seeded fake data and resets periodically. Do **not** upload real personal documents or sensitive PDFs.
+
+All demo accounts below use the password **`DemoUser@123`**. Students can sign in with either their roll number or email.
+
+### Offices (multi-stage & `STUDENT_DEPARTMENT` routing)
+| Office | Email |
+| :--- | :--- |
+| CSE Department | `cse@spiderforms.edu` |
+| ICE Department | `ice@spiderforms.edu` |
+| Civil Department | `civil@spiderforms.edu` |
+| Hostel Office | `hostel@spiderforms.edu` |
+| Scholarship Office | `scholarship@spiderforms.edu` |
+| Academic Office | `academic@spiderforms.edu` |
+
+### Students
+| Roll Number | Email | Department / Year |
+| :--- | :--- | :--- |
+| `106125001` | `aarav.cse1@spiderforms.edu` | CSE (Year 1) |
+| `110125002` | `diya.ice1@spiderforms.edu` | ICE (Year 1) |
+| `103124003` | `rohan.civil2@spiderforms.edu` | Civil (Year 2) |
+| `106123004` | `ananya.cse3@spiderforms.edu` | CSE (Year 3) |
+| `110122005` | `vikram.ice4@spiderforms.edu` | ICE (Year 4) |
+| `106125006` | `sneha.cse1@spiderforms.edu` | CSE (Year 1) |
+
 ## Role Matrix
 
 | Role | Provisioning | Core Capabilities |
