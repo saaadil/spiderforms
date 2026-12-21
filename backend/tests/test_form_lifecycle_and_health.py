@@ -539,3 +539,38 @@ def test_startup_fail_fast_checks(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(blocking_file))
     with pytest.raises(RuntimeError):
         verify_upload_dir()
+
+
+def test_create_form_handles_null_blank_and_overlong_description(client, office_factory):
+    """Blank/null descriptions must normalize to None instead of triggering a 500 TypeError."""
+    _, _, office_headers = office_factory(
+        name="Description Regression Office",
+        office_type="ADMIN_OFFICE",
+    )
+    base_fields = [{"id": "pdf", "label": "pdf", "type": "file", "required": True}]
+
+    for idx, desc in enumerate((None, "", "   ")):
+        r = client.post(
+            "/api/forms",
+            headers=office_headers,
+            json={
+                "title": f"Form {idx + 1}",
+                "description": desc,
+                "fields_schema": base_fields,
+                "target_departments": None,
+                "target_years": None,
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["description"] is None
+
+    r_too_long = client.post(
+        "/api/forms",
+        headers=office_headers,
+        json={
+            "title": "Overlong Description Form",
+            "description": "x" * 2001,
+            "fields_schema": base_fields,
+        },
+    )
+    assert r_too_long.status_code == 422

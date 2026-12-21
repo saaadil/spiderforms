@@ -205,7 +205,10 @@ class FormFieldSchema(BaseModel):
 
 class FormUpsertRequest(BaseModel):
     title: Annotated[NonEmptyStr, Field(max_length=200)]
-    description: Annotated[str | None, AfterValidator(_strip_optional), Field(max_length=2000)] = None
+    description: Annotated[
+        Annotated[str, Field(max_length=2000)] | None,
+        AfterValidator(_strip_optional),
+    ] = None
     fields_schema: list[FormFieldSchema] = Field(default_factory=list, max_length=100)
     target_departments: list[int] | None = Field(default=None, max_length=100)
     target_years: list[int] | None = Field(default=None, max_length=4)
