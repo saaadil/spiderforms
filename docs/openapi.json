@@ -3039,13 +3039,13 @@
           "description": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2000
               },
               {
                 "type": "null"
               }
             ],
-            "maxLength": 2000,
             "title": "Description"
           },
           "fields_schema": {
